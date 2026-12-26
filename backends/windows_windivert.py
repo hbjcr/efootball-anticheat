@@ -21,18 +21,16 @@ def run(args, classifier):
                     continue
                 payload = bytes(packet.payload)
                 key = (packet.src_addr, packet.dst_addr, packet.src_port, packet.dst_port)
-                if payload[:2] == b"\\x00\\x00":
+                stream = streams.setdefault(key, SlipClassifier())
+                if payload[:2] == b"\x00\x00":
                     mode = "p2p"
-                    result = classifier.inspect(payload, time.monotonic()) if key not in streams else streams[key].inspect(payload, time.monotonic())
-                elif payload[:2] == b"\\xf1\\x88":
+                    result = stream.inspect(payload, time.monotonic())
+                elif payload[:2] == b"\xf1\x88":
                     mode = "client-server"
-                    stream = streams.setdefault(key, SlipClassifier())
                     result = stream.inspect_client_server(payload, time.monotonic())
                 else:
                     divert.send(packet)
                     continue
-                if mode == "p2p":
-                    streams.setdefault(key, classifier if key not in streams else streams[key])
                 if matched_payloads == 0:
                     logging.info("First eFootball game-data packet observed; %s classifier active.", mode)
                 matched_payloads += 1
