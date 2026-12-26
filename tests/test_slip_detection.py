@@ -1,44 +1,106 @@
 import unittest
-from slip_blocker import SlipClassifier, SequenceUnwrapper, CS_SERVER_MASK
+from slip_blocker import SlipClassifier, SequenceUnwrapper, CS_SERVER_MASK, SLOT_MS, SLIP_MS, PAUSE_MS
 
-def p2p(seq):
-    d=bytearray(16); d[:2]=b'\x00\x00'; d[2:4]=seq.to_bytes(2,'big'); return bytes(d)
+def p2p(seq, length=16):
+    data = bytearray(length)
+    data[:2] = b"\\x00\\x00"
+    data[2:4] = (seq & 0xffff).to_bytes(2, "big")
+    return bytes(data)
 
-def cs(seq):
-    d=bytearray(24); d[:2]=b'\xf1\x88'
-    raw=(0xffff-seq)^CS_SERVER_MASK
-    d[9:11]=raw.to_bytes(2,'big')
-    return bytes(d)
+def cs(seq, length=24):
+    data = bytearray(length)
+    data[:2] = b"\\xf1\\x88"
+    # Rust monitor decodes server sequence as 0xFFFF - (raw XOR mask).
+    raw = (0xffff - (seq & 0xffff)) ^ CS_SERVER_MASK
+    data[9:11] = raw.to_bytes(2, "big")
+    return bytes(data)
 
-class Tests(unittest.TestCase):
-    def test_clean_54fps(self):
-        c=SlipClassifier()
+class SequenceUnwrapperTests(unittest.TestCase):
+    def test_forward_rollover(self):
+        u = SequenceUnwrapper()
+        self.assertEqual([u.push(x) for x in (65534, 65535, 0, 1)], [65534, 65535, 65536, 65537])
+
+    def test_reverse_rollover(self):
+        u = SequenceUnwrapper()
+        self.assertEqual([u.push(x) for x in (1, 0, 65535, 65534)], [1, 0, -1, -2])
+
+    def test_small_reorder_does_not_unwrap(self):
+        u = SequenceUnwrapper()
+        self.assertEqual([u.push(x) for x in (100, 99, 100)], [100, 99, 100])
+
+class P2PClassifierTests(unittest.TestCase):
+    def test_clean_54fps_sequence(self):
+        c = SlipClassifier()
         for i in range(10):
-            r=c.inspect(p2p(i),i/54)
-            if i: self.assertFalse(r.slip)
-    def test_burst_flags_current_packet(self):
-        c=SlipClassifier(); c.inspect(p2p(0),0.0)
-        r=c.inspect(p2p(5),1/54)
-        self.assertTrue(r.slip); self.assertGreaterEqual(abs(r.jump_ms),40)
-    def test_pause_reanchors(self):
-        c=SlipClassifier(); c.inspect(p2p(10),0.0)
-        self.assertFalse(c.inspect(p2p(11),0.5).slip)
-        self.assertFalse(c.inspect(p2p(12),0.5+1/54).slip)
-    def test_rollover(self):
-        u=SequenceUnwrapper(); self.assertEqual(u.push(65534),65534); self.assertEqual(u.push(65535),65535); self.assertEqual(u.push(0),65536); self.assertEqual(u.push(1),65537)
-    def test_non_game_payload(self):
-        self.assertIsNone(SlipClassifier().inspect(b'ordinary UDP payload',0.0))
-    def test_client_server_clean_sequence(self):
-        c=SlipClassifier()
-        for i in range(10):
-            r=c.inspect_client_server(cs(i),i/54)
-            if i: self.assertFalse(r.slip)
-    def test_client_server_slip(self):
-        c=SlipClassifier(); c.inspect_client_server(cs(0),0.0)
-        r=c.inspect_client_server(cs(5),1/54)
+            r = c.inspect(p2p(i), i / 54)
+            if i:
+                self.assertFalse(r.slip)
+                self.assertAlmostEqual(r.expected_ms, SLOT_MS, places=5)
+                self.assertEqual(r.mode, "p2p")
+
+    def test_sequence_jump_flags_current_packet(self):
+        c = SlipClassifier()
+        c.inspect(p2p(0), 0.0)
+        r = c.inspect(p2p(5), 1 / 54)
         self.assertTrue(r.slip)
-        self.assertEqual(r.mode,"client-server")
-    def test_rejects_other_client_server_payload(self):
-        self.assertIsNone(SlipClassifier().inspect_client_server(b'\x00\x00'+bytes(20),0.0))
+        self.assertGreaterEqual(abs(r.jump_ms), SLIP_MS)
 
-if __name__ == '__main__': unittest.main()
+    def test_exact_threshold_is_flagged(self):
+        c = SlipClassifier()
+        c.inspect(p2p(10), 0.0)
+        r = c.inspect(p2p(11), (SLOT_MS + SLIP_MS) / 1000)
+        self.assertTrue(r.slip)
+
+    def test_below_threshold_is_not_flagged(self):
+        c = SlipClassifier()
+        c.inspect(p2p(10), 0.0)
+        r = c.inspect(p2p(11), (SLOT_MS + SLIP_MS - 1) / 1000)
+        self.assertFalse(r.slip)
+
+    def test_pause_reanchors_next_packet(self):
+        c = SlipClassifier()
+        c.inspect(p2p(10), 0.0)
+        r = c.inspect(p2p(11), (PAUSE_MS + 1) / 1000)
+        self.assertTrue(r.paused)
+        self.assertFalse(r.slip)
+        self.assertFalse(c.inspect(p2p(12), (PAUSE_MS + 1) / 1000 + 1 / 54).slip)
+
+    def test_short_and_wrong_signature_payloads_ignored(self):
+        c = SlipClassifier()
+        self.assertIsNone(c.inspect(b"\\x00\\x00", 0.0))
+        self.assertIsNone(c.inspect(b"not eFootball data", 0.0))
+        self.assertIsNone(c.inspect(b"\\xf1\\x88" + bytes(20), 0.0))
+
+class ClientServerClassifierTests(unittest.TestCase):
+    def test_clean_counter_timing(self):
+        c = SlipClassifier()
+        for i in range(10):
+            r = c.inspect_client_server(cs(i), i / 54)
+            if i:
+                self.assertFalse(r.slip)
+                self.assertAlmostEqual(r.expected_ms, SLOT_MS, places=5)
+                self.assertEqual(r.mode, "client-server")
+
+    def test_decodes_counter_and_detects_jump(self):
+        c = SlipClassifier()
+        c.inspect_client_server(cs(0), 0.0)
+        r = c.inspect_client_server(cs(5), 1 / 54)
+        self.assertTrue(r.slip)
+        self.assertEqual(r.sequence, 5)
+        self.assertEqual(r.mode, "client-server")
+
+    def test_counter_rollover(self):
+        c = SlipClassifier()
+        c.inspect_client_server(cs(65534), 0.0)
+        self.assertEqual(c.inspect_client_server(cs(65535), 1 / 54).sequence, 65535)
+        self.assertEqual(c.inspect_client_server(cs(0), 2 / 54).sequence, 65536)
+        self.assertFalse(c.inspect_client_server(cs(1), 3 / 54).slip)
+
+    def test_short_and_wrong_signature_payloads_ignored(self):
+        c = SlipClassifier()
+        self.assertIsNone(c.inspect_client_server(b"\\xf1\\x88", 0.0))
+        self.assertIsNone(c.inspect_client_server(b"\\x00\\x00" + bytes(20), 0.0))
+        self.assertIsNone(c.inspect_client_server(b"ordinary UDP data", 0.0))
+
+if __name__ == "__main__":
+    unittest.main()
