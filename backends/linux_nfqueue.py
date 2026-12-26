@@ -27,7 +27,11 @@ def run(args, classifier):
             if len(payload) < 6 or payload[:2] != b"\x00\x00":
                 packet.accept()
                 return
-            nonlocal matched_payloads\n            if matched_payloads == 0:\n                logging.info("First SLIP-format UDP payload observed; classifier is active.")\n            matched_payloads += 1\n            key = (ip.src, ip.dst, int(udp.sport), int(udp.dport))
+            nonlocal matched_payloads
+            if matched_payloads == 0:
+                logging.info("First SLIP-format UDP payload observed; classifier is active.")
+            matched_payloads += 1
+            key = (ip.src, ip.dst, int(udp.sport), int(udp.dport))
             stream = streams.setdefault(key, SlipClassifier())
             result = stream.inspect(payload, time.monotonic())
             if result and result.slip:
