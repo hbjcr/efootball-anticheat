@@ -25,9 +25,12 @@ def run(args, classifier):
                 stream = streams.setdefault(key, SlipClassifier())
                 result = stream.inspect(payload, time.monotonic())
                 if result and result.slip:
-                    logging.warning("SLIP seq=%d delta=%+.1fms elapsed=%.1fms expected=%.1fms action=%s",
-                        result.sequence, result.jump_ms, result.elapsed_ms, result.expected_ms,
-                        "ALLOW" if args.monitor_only else "DROP")
+                    if args.monitor_only:
+                        logging.warning("SLIP DETECTED (MONITOR ONLY; packet allowed) seq=%d delta=%+.1fms elapsed=%.1fms expected=%.1fms",
+                            result.sequence, result.jump_ms, result.elapsed_ms, result.expected_ms)
+                    else:
+                        logging.warning("BLOCKED PACKET: SLIP candidate seq=%d delta=%+.1fms elapsed=%.1fms expected=%.1fms",
+                            result.sequence, result.jump_ms, result.elapsed_ms, result.expected_ms)
                     if args.monitor_only:
                         divert.send(packet)
                     # Default action: drop; do not reinject.
