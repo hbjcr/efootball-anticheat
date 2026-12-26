@@ -3,14 +3,13 @@ from slip_blocker import SlipClassifier, SequenceUnwrapper, CS_SERVER_MASK, SLOT
 
 def p2p(seq, length=16):
     data = bytearray(length)
-    data[:2] = b"\\x00\\x00"
+    data[:2] = b'\x00\x00'
     data[2:4] = (seq & 0xffff).to_bytes(2, "big")
     return bytes(data)
 
 def cs(seq, length=24):
     data = bytearray(length)
-    data[:2] = b"\\xf1\\x88"
-    # Rust monitor decodes server sequence as 0xFFFF - (raw XOR mask).
+    data[:2] = b'\xf1\x88'
     raw = (0xffff - (seq & 0xffff)) ^ CS_SERVER_MASK
     data[9:11] = raw.to_bytes(2, "big")
     return bytes(data)
@@ -67,9 +66,9 @@ class P2PClassifierTests(unittest.TestCase):
 
     def test_short_and_wrong_signature_payloads_ignored(self):
         c = SlipClassifier()
-        self.assertIsNone(c.inspect(b"\\x00\\x00", 0.0))
-        self.assertIsNone(c.inspect(b"not eFootball data", 0.0))
-        self.assertIsNone(c.inspect(b"\\xf1\\x88" + bytes(20), 0.0))
+        self.assertIsNone(c.inspect(b'\x00\x00', 0.0))
+        self.assertIsNone(c.inspect(b'not eFootball data', 0.0))
+        self.assertIsNone(c.inspect(b'\xf1\x88' + bytes(20), 0.0))
 
 class ClientServerClassifierTests(unittest.TestCase):
     def test_clean_counter_timing(self):
@@ -98,9 +97,9 @@ class ClientServerClassifierTests(unittest.TestCase):
 
     def test_short_and_wrong_signature_payloads_ignored(self):
         c = SlipClassifier()
-        self.assertIsNone(c.inspect_client_server(b"\\xf1\\x88", 0.0))
-        self.assertIsNone(c.inspect_client_server(b"\\x00\\x00" + bytes(20), 0.0))
-        self.assertIsNone(c.inspect_client_server(b"ordinary UDP data", 0.0))
+        self.assertIsNone(c.inspect_client_server(b'\xf1\x88', 0.0))
+        self.assertIsNone(c.inspect_client_server(b'\x00\x00' + bytes(20), 0.0))
+        self.assertIsNone(c.inspect_client_server(b'ordinary UDP data', 0.0))
 
 if __name__ == "__main__":
     unittest.main()
