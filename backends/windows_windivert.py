@@ -21,7 +21,8 @@ def run(args, classifier):
                 payload = bytes(packet.payload)
                 flow = (packet.src_addr, packet.dst_addr, packet.src_port, packet.dst_port)
                 mode = sessions.observe(payload, bool(packet.is_inbound), flow, time.monotonic())
-                sessions.expire()
+                for expired in sessions.expire():
+                    streams.pop(expired, None)
                 if mode is None:
                     divert.send(packet); continue
                 stream = streams.setdefault(flow, SlipClassifier())
