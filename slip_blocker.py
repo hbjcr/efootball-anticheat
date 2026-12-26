@@ -27,7 +27,7 @@ class SequenceUnwrapper:
     def push(self, value: int) -> int:
         if self.last is not None:
             if value < self.last and self.last - value > 30000: self.base += 65536
-            elif value > self.last and self.value_diff(value) > 30000: self.base -= 65536
+            elif value > self.last and value - self.last > 30000: self.base -= 65536
         self.last = value
         return value + self.base
     def value_diff(self, value: int) -> int:
@@ -48,7 +48,7 @@ class SlipClassifier:
         prev_ts, prev_seq = self.previous
         elapsed = (now - prev_ts) * 1000.0
         paused = elapsed > PAUSE_MS
-        expected = (seq - prev_seq) * SLOT_MS
+        expected = abs(seq - prev_seq) * SLOT_MS
         jump = elapsed - expected
         flagged = not paused and abs(jump) >= SLIP_MS
         self.previous = (now, seq)
