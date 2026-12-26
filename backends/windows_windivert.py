@@ -8,10 +8,10 @@ def run(args, classifier):
     except ImportError as e:
         raise SystemExit("Requires pydivert. Install with pip install pydivert") from e
 
-    expression = args.filter or "inbound and udp"
+    expression = args.filter or "inbound and udp and udp.PayloadLength >= 6 and udp.Payload[0] == 0 and udp.Payload[1] == 0"
     streams = {}
     matched_payloads = 0
-    logging.info("WinDivert filter: %s", expression)
+    logging.info("WinDivert filter (inbound UDP with SLIP-like 00 00 payload prefix): %s", expression)
     with pydivert.WinDivert(expression) as divert:
         for packet in divert:
             try:
