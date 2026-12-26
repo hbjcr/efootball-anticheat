@@ -2,7 +2,7 @@
 
 Standalone experimental eFootball SLIP detector and packet blocker. This is a separate project from **efootball-monitor**; it intercepts packets directly through OS packet-filter drivers and does not need the Rust monitor to feed it traffic.
 
-> **Experimental / use at your own risk.** Dropping packets can cause lag, match disruption, or disconnection. A detected SLIP-like timing anomaly is not proof that an opponent is cheating. Start in monitor-only mode, keep local/router management access available, and know how to disable interception before testing.
+> **Experimental / use at your own risk.** This tool is designed to block candidate packets by default; it is not merely a monitor. Packet drops can cause lag, match disruption, or disconnection, and a SLIP-like timing anomaly is not proof of cheating. Keep local/router management access available and know how to stop the process/remove the queue rule to restore normal traffic. Monitor-only mode is optional for troubleshooting, not the normal operating mode.
 
 ## Detection logic
 
@@ -41,36 +41,33 @@ Or use GitHub **Code → Download ZIP**, extract it, and open a terminal in the 
 
 ### 3. Install dependencies
 
+You can install packages without activating the venv, which avoids PowerShell's script-execution-policy error:
+
 ```powershell
 py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-If PowerShell blocks activation, either run `Set-ExecutionPolicy -Scope Process Bypass` in that terminal and activate again, or use Command Prompt and run `.venv\Scripts\activate.bat`.
+### 4. Run the blocker (normal operation)
 
-### 4. Start in monitor-only mode first
-
-From the repository root, in an **Administrator** terminal:
+Open **PowerShell as Administrator**, change to the repository root, then launch:
 
 ```powershell
-python slip_blocker.py --backend windows --monitor-only --log-level info
+.\.venv\Scripts\python.exe slip_blocker.py --backend windows --log-level info
 ```
 
-The current Windows filter is `inbound and udp`, so it intercepts inbound UDP broadly while running. This may add overhead; close other network-heavy applications and test carefully. The tool only attempts SLIP classification for payloads with the expected prefix.
+Blocking is enabled by default. The current WinDivert filter is `inbound and udp`, so it intercepts inbound UDP broadly while running; it only classifies packets with the expected payload prefix, but broad interception can add overhead. Keep the console open while playing. Stop the blocker with **Ctrl+C** to stop interception and return to normal packet handling. If the game disconnects or networking becomes unstable, stop it immediately.
 
-Watch the console for `SLIP` log lines. Stop with **Ctrl+C**. No packets should be intentionally dropped in monitor-only mode.
+### 5. Optional diagnostic monitor mode
 
-### 5. Enable blocking
-
-After monitor-only behavior is understood, run:
+Monitor-only is for troubleshooting; it does not drop detected candidates. Run from an Administrator terminal:
 
 ```powershell
-python slip_blocker.py --backend windows --log-level info
+.\.venv\Scripts\python.exe slip_blocker.py --backend windows --monitor-only --log-level info
 ```
 
-Detected candidate packets are dropped by default. Stop immediately with **Ctrl+C** if the game disconnects or network behavior becomes unstable. To return to monitoring, add `--monitor-only`.
+### 6. Troubleshooting
 
 ### 6. Troubleshooting
 
@@ -117,25 +114,23 @@ sudo iptables -I FORWARD 1 -i WAN_IF -o LAN_IF -p udp -d PC_IP --dport GAME_UDP_
 
 Example interface names vary (e.g. `eth0`, `wan0`, `br0`); confirm them before adding the rule. `--queue-bypass` allows traffic to continue if the userspace queue listener is absent. The rule only covers the specified destination port; actual game traffic may use dynamic ports or additional directions, so verify the traffic before expanding the rule.
 
-### 4. Start in monitor-only mode
+### 4. Run the blocker (normal operation)
 
-In a second terminal, from the repository root:
-
-```bash
-sudo .venv/bin/python slip_blocker.py --backend linux --queue-num 230 --monitor-only --log-level info
-```
-
-Keep the queue listener running while the firewall rule is active. Inspect logs during a test session. Stop the listener with **Ctrl+C**.
-
-### 5. Enable blocking
-
-Stop monitor-only mode and start the listener without that flag:
+With the scoped NFQUEUE rule installed, start the listener as root from the repository directory:
 
 ```bash
 sudo .venv/bin/python slip_blocker.py --backend linux --queue-num 230 --log-level info
 ```
 
-The backend drops packets classified as SLIP by default. Stop with **Ctrl+C** if the game or network becomes unstable.
+Blocking is enabled by default. Keep the listener running while the game is active. Stop it with **Ctrl+C**; because the rule uses `--queue-bypass`, traffic should continue normally when the listener is not running. Verify this behavior on your system before relying on it. Stop immediately if the game or network becomes unstable.
+
+### 5. Optional diagnostic monitor mode
+
+Monitor-only is for troubleshooting; it allows detected candidates instead of dropping them:
+
+```bash
+sudo .venv/bin/python slip_blocker.py --backend linux --queue-num 230 --monitor-only --log-level info
+```
 
 ### 6. Remove the firewall rule
 
