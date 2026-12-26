@@ -21,7 +21,10 @@ def run(args, classifier):
                 if len(payload) < 6 or payload[:2] != b"\x00\x00":
                     divert.send(packet)
                     continue
-                if matched_payloads == 0:\n                    logging.info("First SLIP-format UDP payload observed; classifier is active.")\n                matched_payloads += 1\n                key = (packet.src_addr, packet.dst_addr, packet.src_port, packet.dst_port)
+                if matched_payloads == 0:
+                    logging.info("First SLIP-format UDP payload observed; classifier is active.")
+                matched_payloads += 1
+                key = (packet.src_addr, packet.dst_addr, packet.src_port, packet.dst_port)
                 stream = streams.setdefault(key, SlipClassifier())
                 result = stream.inspect(payload, time.monotonic())
                 if result and result.slip:
