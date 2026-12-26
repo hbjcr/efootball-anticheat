@@ -33,7 +33,8 @@ def run(args, classifier):
             flow = (ip.src, ip.dst, int(udp.sport), int(udp.dport))
             inbound = not _is_local(ip.src)
             mode = sessions.observe(payload, inbound, flow, time.monotonic())
-            sessions.expire()
+            for expired in sessions.expire():
+                streams.pop(expired, None)
             if mode is None:
                 packet.accept(); return
             stream = streams.setdefault(flow, SlipClassifier())
