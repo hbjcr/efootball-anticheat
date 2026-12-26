@@ -12,10 +12,11 @@ def run(args, classifier):
     except ImportError as e:
         raise SystemExit("Requires Scapy: pip install scapy") from e
 
-    # Each UDP 5-tuple gets independent sequence/timing state.
     streams = {}
     q = NetfilterQueue()
+    matched_payloads = 0
     def handle(packet):
+        nonlocal matched_payloads
         try:
             raw = packet.get_payload()
             ip = IP(raw) if raw and raw[0] >> 4 == 4 else IPv6(raw)
@@ -24,26 +25,28 @@ def run(args, classifier):
                 packet.accept()
                 return
             payload = bytes(udp.payload)
-            if len(payload) < 6 or payload[:2] != b"\x00\x00":
+            key = (ip.src, ip.dst, int(udp.sport), int(udp.dport))
+            if payload[:2] == b"\\x00\\x00":
+                mode = "p2p"
+                stream = streams.setdefault(key, SlipClassifier())
+                result = stream.inspect(payload, time.monotonic())
+            elif payload[:2] == b"\\xf1\\x88":
+                mode = "client-server"
+                stream = streams.setdefault(key, SlipClassifier())
+                result = stream.inspect_client_server(payload, time.monotonic())
+            else:
                 packet.accept()
                 return
-            nonlocal matched_payloads
             if matched_payloads == 0:
-                logging.info("First SLIP-format UDP payload observed; classifier is active.")
+                logging.info("First eFootball game-data packet observed; %s classifier active.", mode)
             matched_payloads += 1
-            key = (ip.src, ip.dst, int(udp.sport), int(udp.dport))
-            stream = streams.setdefault(key, SlipClassifier())
-            result = stream.inspect(payload, time.monotonic())
             if result and result.slip:
+                msg = "%s SLIP candidate seq=%d delta=%+.1fms elapsed=%.1fms expected=%.1fms" % (mode, result.sequence, result.jump_ms, result.elapsed_ms, result.expected_ms)
                 if args.monitor_only:
-                    logging.warning("SLIP DETECTED (MONITOR ONLY; packet allowed) seq=%d delta=%+.1fms elapsed=%.1fms expected=%.1fms",
-                        result.sequence, result.jump_ms, result.elapsed_ms, result.expected_ms)
-                else:
-                    logging.warning("BLOCKED PACKET: SLIP candidate seq=%d delta=%+.1fms elapsed=%.1fms expected=%.1fms",
-                        result.sequence, result.jump_ms, result.elapsed_ms, result.expected_ms)
-                if args.monitor_only:
+                    logging.warning("DETECTED (MONITOR ONLY; packet allowed): %s", msg)
                     packet.accept()
                 else:
+                    logging.warning("BLOCKED PACKET: %s", msg)
                     packet.drop()
             else:
                 packet.accept()
@@ -51,7 +54,7 @@ def run(args, classifier):
             logging.exception("Packet processing error; accepting packet")
             packet.accept()
 
-    logging.info("Binding NFQUEUE %d; monitor-only=%s", args.queue_num, args.monitor_only)
+    logging.info("Binding NFQUEUE %d; monitor-only=%s (recognizes P2P 0000 and client-server F188)", args.queue_num, args.monitor_only)
     q.bind(args.queue_num, handle)
     try:
         q.run()
