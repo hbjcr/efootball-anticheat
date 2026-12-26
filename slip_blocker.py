@@ -37,7 +37,7 @@ class SlipClassifier:
         self.previous: Optional[tuple[float, int]] = None
         self.count = 0
     def inspect(self, payload: bytes, timestamp: Optional[float] = None) -> Optional[SlipResult]:
-        if len(payload) < 6 or payload[:2] != b'\\x00\\x00': return None
+        if len(payload) < 6 or payload[:2] != b'\x00\x00': return None
         seq = self.unwrap.push(int.from_bytes(payload[2:4], 'big'))
         now = time.monotonic() if timestamp is None else timestamp
         if self.previous is None:
