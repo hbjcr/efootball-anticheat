@@ -57,7 +57,7 @@ Open **PowerShell as Administrator**, change to the repository root, then launch
 .\.venv\Scripts\python.exe slip_blocker.py --backend windows --log-level info
 ```
 
-Blocking is enabled by default. The current WinDivert filter is `inbound and udp`, so it intercepts inbound UDP broadly while running; it only classifies packets with the expected payload prefix, but broad interception can add overhead. Keep the console open while playing. Stop the blocker with **Ctrl+C** to stop interception and return to normal packet handling. If the game disconnects or networking becomes unstable, stop it immediately.
+Blocking is enabled by default. The default WinDivert filter now limits interception to inbound UDP payloads at least 6 bytes long that begin with `00 00`, instead of diverting all inbound UDP. This reduces unrelated traffic, but the signature alone is not guaranteed eFootball process/game identification; unrelated apps using the same packet format could still match. Use `--filter` to override it. Keep the console open while playing. Stop the blocker with **Ctrl+C** to stop interception and return to normal packet handling. If the game disconnects or networking becomes unstable, stop it immediately.
 
 ### 5. Optional diagnostic monitor mode
 
