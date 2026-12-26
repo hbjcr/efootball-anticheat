@@ -10,6 +10,7 @@ def run(args, classifier):
 
     expression = args.filter or "inbound and udp"
     streams = {}
+    matched_payloads = 0
     logging.info("WinDivert filter: %s", expression)
     with pydivert.WinDivert(expression) as divert:
         for packet in divert:
