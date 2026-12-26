@@ -26,13 +26,12 @@ def run(args, classifier):
                 return
             payload = bytes(udp.payload)
             key = (ip.src, ip.dst, int(udp.sport), int(udp.dport))
-            if payload[:2] == b"\\x00\\x00":
+            stream = streams.setdefault(key, SlipClassifier())
+            if payload[:2] == b"\x00\x00":
                 mode = "p2p"
-                stream = streams.setdefault(key, SlipClassifier())
                 result = stream.inspect(payload, time.monotonic())
-            elif payload[:2] == b"\\xf1\\x88":
+            elif payload[:2] == b"\xf1\x88":
                 mode = "client-server"
-                stream = streams.setdefault(key, SlipClassifier())
                 result = stream.inspect_client_server(payload, time.monotonic())
             else:
                 packet.accept()
