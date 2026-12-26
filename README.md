@@ -1,12 +1,12 @@
 # efootball-anticheat
 
-Standalone experimental eFootball SLIP detector and packet blocker. This is a separate project from **efootball-monitor**; it intercepts packets directly through OS packet-filter drivers and does not need the Rust monitor to feed it traffic.
+Standalone experimental eFootball P2P and client-server SLIP detector and packet blocker. This is a separate project from **efootball-monitor**; it intercepts packets directly through OS packet-filter drivers and does not need the Rust monitor to feed it traffic.
 
 > **Experimental / use at your own risk.** This tool is designed to block candidate packets by default; it is not merely a monitor. Packet drops can cause lag, match disruption, or disconnection, and a SLIP-like timing anomaly is not proof of cheating. Keep local/router management access available and know how to stop the process/remove the queue rule to restore normal traffic. Monitor-only mode is optional for troubleshooting, not the normal operating mode.
 
 ## Detection logic
 
-The classifier examines inbound UDP payloads that start with two zero bytes and have a 16-bit big-endian sequence number in bytes 2–3. It unwraps sequence rollover, estimates expected timing at 54 frames/sec (about 18.52 ms per sequence step), and flags an absolute timing deviation of at least 40 ms. Intervals over 250 ms are treated as pauses/re-anchors, not flags. The packet arriving at the end of the anomalous interval is the candidate packet; the tool cannot retroactively drop an earlier packet.
+The blocker recognizes eFootball protocol signatures described in the companion `efootball-monitor` project and only runs sequence timing detection on matching game-data packets:\n\n- **P2P:** inbound UDP payload `00 00`, sequence at bytes 2–3 (16-bit big-endian).\n- **Client-server:** inbound relay payload `F1 88`, reverse-engineered server counter at bytes 9–10 decoded with mask `0x113F` as documented in `efootball-monitor/docs/PROTOCOL.md`.\n\nBoth counters are unwrapped across 16-bit rollover. Expected timing is 54 packets/sec (about 18.52 ms per sequence step); an absolute timing deviation of at least 40 ms is flagged. Intervals over 250 ms are treated as pauses/re-anchors, not flags. The packet arriving at the end of the anomalous interval is the candidate; the tool cannot retroactively drop an earlier packet. Client-server counter offsets/masks are reverse-engineered and may become invalid after game updates.
 
 ## Repository layout
 
@@ -57,7 +57,7 @@ Open **PowerShell as Administrator**, change to the repository root, then launch
 .\.venv\Scripts\python.exe slip_blocker.py --backend windows --log-level info
 ```
 
-Blocking is enabled by default. The default WinDivert filter now limits interception to inbound UDP payloads at least 6 bytes long that begin with `00 00`, instead of diverting all inbound UDP. This reduces unrelated traffic, but the signature alone is not guaranteed eFootball process/game identification; unrelated apps using the same packet format could still match. Use `--filter` to override it. Keep the console open while playing. Stop the blocker with **Ctrl+C** to stop interception and return to normal packet handling. If the game disconnects or networking becomes unstable, stop it immediately.
+Blocking is enabled by default. The default WinDivert filter limits interception to inbound UDP packets with the P2P `00 00` or client-server `F1 88` signatures. These protocol signatures substantially reduce unrelated traffic but are not cryptographic proof of game ownership; another app could theoretically emit matching payloads. Use `--filter` to override it. Keep the console open while playing. Stop the blocker with **Ctrl+C** to stop interception and return to normal packet handling. If the game disconnects or networking becomes unstable, stop it immediately.
 
 ### 5. Optional diagnostic monitor mode
 
@@ -74,7 +74,7 @@ Monitor-only is for troubleshooting; it does not drop detected candidates. Run f
 - `ModuleNotFoundError: No module named 'backends'`: run from the standalone repository root; ensure the `backends` folder is alongside `slip_blocker.py`.
 - `pydivert` import error: activate the virtual environment and reinstall with `python -m pip install -r requirements.txt`.
 - Driver/access errors: run the terminal as Administrator and check the WinDivert/pydivert install notes for your Python and Windows version.
-- No detections: the game may not be using the traffic/flow the prototype expects. No detections does not prove the feature is working or that no anomalies exist.
+- No detections: the game may not be using the protocol/flow the prototype expects, or the client-server counter format may have changed. No detections does not prove the feature is working or that no anomalies exist.
 
 ## Linux installation and use (Ubuntu/Debian host)
 
