@@ -60,6 +60,7 @@ def run(args, classifier):
         return (
             f"game packets checked={processed}, "
             f"anomalies blocked={blocked}, "
+            f"flagged but passed={allowed}, "
             f"outbound rate-limited={rate_limited}"
         )
 
@@ -90,8 +91,8 @@ def run(args, classifier):
                         outbound = engine.outbound_packets_per_second(now, completed=True)
                         budget = engine.outbound_budget()
                         logging.info(
-                            "Running%s: outbound limit=%s | game packets/s received %d/%d clean %d/%d | outbound %d/%d | %s",
-                            " (MONITOR ONLY, NOT BLOCKING)" if args.monitor_only else "",
+                            "%slim=%s | rx %d/%d cln %d/%d | tx %d/%d | chk %d blk %d psd %d rl %d",
+                            "[MON] " if args.monitor_only else "",
                             "ON" if getattr(args, "limit_outbound", False) else "OFF",
                             received,
                             GAME_RATE,
@@ -99,7 +100,10 @@ def run(args, classifier):
                             GAME_RATE,
                             outbound,
                             budget,
-                            totals(),
+                            processed,
+                            blocked,
+                            allowed,
+                            rate_limited,
                             extra={"status": True},
                         )
                     if decision.rate_limited:

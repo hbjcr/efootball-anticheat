@@ -104,11 +104,17 @@ class WindowsBackendTests(unittest.TestCase):
         packets = [packet(1 + i / 54, p2p(i)) for i in range(400)]
         packets += [packet(p.t + .001, p.payload) for p in packets[27::54]]
         with self.assertLogs(level="INFO") as logs: run(sorted(packets, key=lambda p: p.t))
-        self.assertTrue(any("game packets/s received 55/54 clean 54/54" in line for line in logs.output))
+        self.assertTrue(any("rx 55/54 cln 54/54" in line for line in logs.output))
         stalled = [packet(1 + i / 54, p2p(i)) for i in range(400)]
         stalled += [packet(stalled[-1].t + 1.1 * i, b"other traffic", inbound=False) for i in (1, 2, 3)]
         with self.assertLogs(level="INFO") as logs: run(stalled)
-        self.assertIn("game packets/s received 0/54 clean 0/54", [line for line in logs.output if "packets/s" in line][-1])
+        status = [line for line in logs.output if " | rx " in line]
+        self.assertIn("rx 0/54 cln 0/54", status[-1])
+        # Every counter must survive an 80-column console (width-1 = 79).
+        for line in status:
+            self.assertLessEqual(len(line.split(":", 2)[2]), 79, line)
+        # The previously-unprinted "passed" counter is now surfaced.
+        self.assertTrue(any(" psd " in line for line in status))
 
     def test_totals_are_logged_on_exit(self):
         with self.assertLogs(level="INFO") as logs: run(self.stream(p2p))
