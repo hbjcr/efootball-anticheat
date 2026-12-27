@@ -11,6 +11,7 @@ class Decision:
     result: Optional[SlipResult] = None
     flagged: bool = False                 # matches one of the selected anomaly types
     drop: bool = False                    # flagged, and not let through by --max-drop-run
+    rate_limited: bool = False             # outbound game packet exceeds clean inbound PPS budget
 
     def describe(self) -> str:
         r = self.result
@@ -51,9 +52,23 @@ class Engine:
         self.block_types, self.max_drop_run = block_types, max_drop_run
         self.streams, self.sessions = {}, MatchSessionTracker()
         self.rate = PacketRate()
+        self.outbound_counts = {}
 
     def process(self, payload: bytes, inbound: bool, flow, now: float) -> Decision:
         self.rate.tick(now)
+        # Match the outbound direction to a confirmed inbound game-data flow.
+        if not inbound:
+            reverse = MatchSessionTracker.reverse(flow)
+            active_mode = ("p2p" if reverse in self.sessions.p2p_active else
+                           "client-server" if reverse in self.sessions.cs_active else None)
+            if active_mode and self.rate.start is not None:
+                budget = self.rate.current[1]  # clean packets in the most recently completed second
+                bucket = int(now)
+                key = (reverse, bucket)
+                sent = self.outbound_counts.get(key, 0)
+                self.outbound_counts = {k: v for k, v in self.outbound_counts.items() if k[1] >= bucket - 1}
+                self.outbound_counts[key] = sent + 1
+                return Decision(mode=active_mode, rate_limited=sent >= budget)
         mode = self.sessions.observe(payload, inbound, flow, now)
         for expired in self.sessions.expire(now):
             self.streams.pop(expired, None)
