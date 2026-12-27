@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from typing import Optional
 
-from anticheat import SlipClassifier, SlipResult, selected
+from anticheat import SlipClassifier, SlipResult
 from match_session import MatchSessionTracker
 
 @dataclass
@@ -60,5 +60,5 @@ class Engine:
         stream = self.streams.setdefault(flow, SlipClassifier())
         result = stream.inspect(payload, now) if mode == "p2p" else stream.inspect_client_server(payload, now)
         self.rate.add(now, not (result and result.types))
-        flagged = selected(result, self.block_types)
+        flagged = bool(result and result.types & self.block_types)
         return Decision(mode, result, flagged, stream.should_drop(result, self.block_types, self.max_drop_run))

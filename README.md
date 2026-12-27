@@ -27,15 +27,15 @@ Both counters are unwrapped across 16-bit rollover. Expected timing is 54 packet
 - **HOLD:** a new sequence arrives at least 40 ms later than expected, or any packet follows an arrival gap over 70 ms (the monitor's HOLD rule), up to 3 seconds.
 - **BURST:** the sequence runs ahead of the clock by at least 40 ms. The normally numbered catch-up packets released right after a HOLD do not match; they are allowed.
 - **STALL:** the newest sequence repeats after more than one slot plus 40 ms (also a DUPLICATE).
-- **REORDER:** a sequence not seen before arrives after a newer one. Off by default. An out-of-order packet follows this setting alone, even if it is also a SLIP.
+- **REORDER:** a sequence not seen before arrives after a newer one.
 - **DUPLICATE:** a sequence that already arrived arrives again.
 - **TIMING:** reserved for deviations that fit none of the above. The current rules cover every case, so it does not fire.
 
 A sequence more than 256 behind the newest, or 10 consecutive steps counting up from behind it, is treated as a restarted counter: the classifier re-anchors instead of dropping the whole stream.
 
-**Drop limit (off by default):** every packet of a selected type is dropped. If the stream slows to about 13 packets a second or less, that means every packet, and the match can freeze. `--max-drop-run 2` caps it: after 2 new-data packets dropped in a row, packets pass until one arrives on time. Duplicates are always dropped.
+**Drop limit (off by default):** every flagged packet is dropped. If the stream slows to about 13 packets a second or less, that means every packet, and the match can freeze. `--max-drop-run 2` caps it: after 2 new-data packets dropped in a row, packets pass until one arrives on time. Duplicates are always dropped.
 
-**Why REORDER is off:** a swapped packet still carries a frame the game needs. Dropping it leaves your game with fewer than 54 packets a second while the opponent receives all of yours. In one real P2P match, 532 of 54,362 packets were swapped, each less than 1 ms behind its neighbour, so blocking them cost 532 frames and gained nothing. Dropping a HOLD, SLIP or BURST packet also costs its frame; DUPLICATE and STALL packets carry nothing new.
+REORDER also happens on ordinary connections: 151 of 22,678 packets in a real client-server match. In one real P2P match it was 532 of 54,362, each packet less than 1 ms behind its neighbour, which is too little to affect timing. To leave it out: `--block-anomalies SLIP,HOLD,BURST,STALL,TIMING,DUPLICATE`.
 
 These are packet-timing pattern labels, not proof that a specific cheat or manipulation tool was used. Normal jitter, reordering, congestion, and game behavior can produce candidates. The backend logs the label, sequence delta, elapsed time, expected time, and timing delta.
 
@@ -91,7 +91,7 @@ Open **PowerShell as Administrator**, change to the repository root, then launch
 .\.venv\Scripts\python.exe anticheat.py --backend windows --log-level info
 ```
 
-SLIP, HOLD, BURST, STALL, TIMING and DUPLICATE are blocked by default, and REORDER is not. Use `--block-anomalies HOLD,BURST` to pick your own, `all` to include REORDER, or `none` to allow everything. `--monitor-only` overrides blocking and allows every packet while logging candidates. The default WinDivert filter captures UDP broadly in both directions (client-server activation needs the outbound E660), then checks eFootball signatures in Python; this avoids depending on payload-index filter syntax that may not work consistently across WinDivert versions. The console reports startup, then a `Running` line at the bottom of the window that updates in place while UDP traffic is flowing. `packets/s` is what arrived from the match in the last second: `total` is every packet and `clean` is those with no anomaly of any type (normal is about 54 for both). It counts packets as they arrive, before blocking, the same way efootball-monitor does. `UDP packets` counts all UDP on the PC, not only the game. A `Totals` line is printed when you stop it. Run with `--log-level debug` to see signature matches before the match gate activates. Captured packets are reinjected unless the anomaly blocker explicitly drops one. Use `--filter` to override the capture filter. The blocker opens at WinDivert's highest priority (30000), so it sees packets before other WinDivert programs; avoid running another one at the same priority, because the order is then undefined. Network adapter filter drivers such as Npcap still see incoming packets first. Keep the console open while playing. Stop the blocker with **Ctrl+C** to stop interception and return to normal packet handling. If the game disconnects or networking becomes unstable, stop it immediately.
+All classified anomaly types (SLIP, HOLD, BURST, STALL, REORDER, TIMING, DUPLICATE) are blocked by default; use `--block-anomalies HOLD,BURST` to select a subset or `--block-anomalies none` to allow all. `--monitor-only` overrides blocking and allows every packet while logging candidates. The default WinDivert filter captures UDP broadly in both directions (client-server activation needs the outbound E660), then checks eFootball signatures in Python; this avoids depending on payload-index filter syntax that may not work consistently across WinDivert versions. The console reports startup, then a `Running` line at the bottom of the window that updates in place while UDP traffic is flowing. `packets/s` is what arrived from the match in the last second: `total` is every packet and `clean` is those with no anomaly of any type (normal is about 54 for both). It counts packets as they arrive, before blocking, the same way efootball-monitor does. `UDP packets` counts all UDP on the PC, not only the game. A `Totals` line is printed when you stop it. Run with `--log-level debug` to see signature matches before the match gate activates. Captured packets are reinjected unless the anomaly blocker explicitly drops one. Use `--filter` to override the capture filter. The blocker opens at WinDivert's highest priority (30000), so it sees packets before other WinDivert programs; avoid running another one at the same priority, because the order is then undefined. Network adapter filter drivers such as Npcap still see incoming packets first. Keep the console open while playing. Stop the blocker with **Ctrl+C** to stop interception and return to normal packet handling. If the game disconnects or networking becomes unstable, stop it immediately.
 
 ### 5. Optional diagnostic monitor mode
 
@@ -158,7 +158,7 @@ With the scoped NFQUEUE rule installed, start the listener as root from the repo
 sudo .venv/bin/python anticheat.py --backend linux --queue-num 230 --log-level info
 ```
 
-SLIP, HOLD, BURST, STALL, TIMING and DUPLICATE are blocked by default, and REORDER is not. Use `--block-anomalies HOLD,BURST` to pick your own, `all` to include REORDER, or `none` to allow everything. `--monitor-only` overrides blocking and allows every packet while logging candidates. Keep the listener running while the game is active. Stop it with **Ctrl+C**; because the rule uses `--queue-bypass`, traffic should continue normally when the listener is not running. Verify this behavior on your system before relying on it. Stop immediately if the game or network becomes unstable.
+All classified anomaly types (SLIP, HOLD, BURST, STALL, REORDER, TIMING, DUPLICATE) are blocked by default; use `--block-anomalies HOLD,BURST` to select a subset or `--block-anomalies none` to allow all. `--monitor-only` overrides blocking and allows every packet while logging candidates. Keep the listener running while the game is active. Stop it with **Ctrl+C**; because the rule uses `--queue-bypass`, traffic should continue normally when the listener is not running. Verify this behavior on your system before relying on it. Stop immediately if the game or network becomes unstable.
 
 ### 5. Optional diagnostic monitor mode
 
@@ -211,7 +211,7 @@ A replay shows which packets the blocker would drop. It cannot show how the game
 python anticheat.py --help
 --backend linux|windows     Select packet backend (auto-selected by OS if omitted)
 --monitor-only              Log detected candidates but allow them
---block-anomalies all|none|TYPES  Anomaly types to drop, comma-separated (default: all except REORDER)
+--block-anomalies all|none|TYPES  Select anomaly classes to drop (default all; TYPES is comma-separated)
 --max-drop-run N            Cap on new-data packets dropped in a row (default 0 = no limit)
 --replay FILE               Check a .pcap/.pcapng capture instead of live traffic
 --csv FILE                  With --replay: write every blocked or missed packet

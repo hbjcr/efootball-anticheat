@@ -60,12 +60,6 @@ class ReplayTests(unittest.TestCase):
         self.assertIn("Blocked: 0", text)
         self.assertEqual(code, 0, text)
 
-    def test_swapped_packets_are_delivered_by_default(self):
-        code, text = self.report(pcap(match()), block_types=ALL - {"REORDER"})
-        self.assertNotIn("REORDER 1", text)
-        self.assertIn("Passed by design: 1  out of order", text)
-        self.assertEqual(code, 0, text)
-
     def test_unselected_type_is_reported_as_getting_past(self):
         code, text = self.report(pcap(match()), block_types=ALL - {"DUPLICATE"})
         self.assertEqual(code, 1)

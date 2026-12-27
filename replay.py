@@ -139,11 +139,8 @@ class Flow:
         self.audit = Audit()
         self.rate = PacketRate()
 
-REORDER_OFF = "out of order, still delivered (REORDER is not selected)"
-
 def _why_passed(kinds, gap, decision, audit, first):
     if decision.flagged: return "let through by --max-drop-run"
-    if decision.result is not None and decision.result.anomaly_type == "REORDER": return REORDER_OFF
     if decision.result is not None and decision.result.types: return "type not selected in --block-anomalies"
     if decision.mode is None or first: return "blocker not active yet (before the match was recognized)"
     if gap > IDLE: return "first packet after a gap over 3 s"
@@ -194,7 +191,7 @@ def analyze(packets, block_types, max_drop_run=0, local_ip=None):
                      round(gap, 1), "+".join(sorted(names)), action, reason))
     return flows, rows, udp
 
-EXPECTED = (REORDER_OFF, "catch-up packet right after a hold", "on time; only looks off next to the late packet before it")
+EXPECTED = ("catch-up packet right after a hold", "on time; only looks off next to the late packet before it")
 
 def run_replay(args):
     try: flows, rows, udp = analyze(read_capture(args.replay), args.block_types, args.max_drop_run, args.local_ip)
@@ -228,5 +225,5 @@ def run_replay(args):
             w.writerow(("packet", "seconds", "from", "port", "mode", "sequence", "gap_ms", "anomaly", "action", "why_passed"))
             w.writerows(rows)
         print(f"\nWrote {len(rows)} packets to {args.csv}")
-    print("\nRESULT: " + ("every selected anomaly in this capture is blocked." if not leaks else f"{leaks} anomalies got past; see above."))
+    print("\nRESULT: " + ("every anomaly in this capture is blocked." if not leaks else f"{leaks} anomalies got past; see above."))
     return 1 if leaks else 0

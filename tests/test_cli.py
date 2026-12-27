@@ -22,10 +22,9 @@ class CommandLineTests(unittest.TestCase):
         finally: root.handlers = handlers
         return got[0]
 
-    def test_defaults_block_all_but_reorder_with_no_limit(self):
+    def test_defaults_block_every_type_with_no_limit(self):
         args = self.main()
-        self.assertEqual(args.block_types, {"SLIP", "HOLD", "BURST", "STALL", "TIMING", "DUPLICATE"})
-        self.assertEqual(self.main("--block-anomalies", "all").block_types, args.block_types | {"REORDER"})
+        self.assertEqual(args.block_types, {"SLIP", "HOLD", "BURST", "STALL", "REORDER", "TIMING", "DUPLICATE"})
         self.assertEqual(args.max_drop_run, 0)
         self.assertFalse(args.monitor_only)
 
