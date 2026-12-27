@@ -36,7 +36,7 @@ def run(args, classifier):
                         matched += 1
                         logging.info("eFootball session data recognized: mode=%s flow=%s:%s -> %s:%s",
                                      mode, packet.src_addr, packet.src_port, packet.dst_addr, packet.dst_port)
-                    elif inbound and payload[:2] in (b"\\x00\\x00", b"\\xf1\\x88", b"\\xf0\\x88", b"\\xe6\\x60", b"\\x08\\x0b", b"\\x09\\x0b"):
+                    elif inbound and payload[:2] in (b"\x00\x00", b"\xf1\x88", b"\xf0\x88", b"\xe6\x60", b"\x08\x0b", b"\x09\x0b"):
                         matched += 1
                         logging.debug("eFootball protocol signature seen: %s payload_len=%d flow=%s",
                                       payload[:2].hex(), len(payload), flow)
