@@ -10,6 +10,12 @@ SLIP_MS = 40.0
 PAUSE_MS = 250.0
 CS_SERVER_MASK = 0x113F
 
+ANOMALY_TYPES = ('SLIP', 'HOLD', 'BURST', 'STALL', 'REORDER', 'TIMING', 'DUPLICATE')
+# A sequence further behind the newest one than this is a restarted counter, not a late packet.
+REORDER_WINDOW = 256
+# This many consecutive +1 steps behind the newest sequence is also a restarted counter.
+RESTART_RUN = 10
+
 @dataclass
 class SlipResult:
     slip: bool
@@ -21,6 +27,8 @@ class SlipResult:
     mode: str = "p2p"
     anomaly_type: Optional[str] = None
     sequence_delta: int = 0
+    # Every type this packet matches; anomaly_type is the most specific one.
+    types: frozenset = frozenset()
 
 class SequenceUnwrapper:
     def __init__(self):
@@ -36,49 +44,76 @@ class SequenceUnwrapper:
         return value - (self.last or 0)
 
 class SlipClassifier:
-    """Classifies per-stream HOLD, BURST, STALL, REORDER and generic timing anomalies."""
+    """Classifies one packet stream.
+
+    Timing is always measured from the newest sequence seen, so a late or repeated
+    packet cannot shift the reference and get the next good packet flagged.
+    """
     def __init__(self):
         self.unwrap = SequenceUnwrapper()
-        self.previous: Optional[tuple[float, int]] = None
         self.count = 0
         self.counts = {}
+        self.newest: Optional[tuple[float, int]] = None
+        self.last_arrival = 0.0
+        self.last_seq = 0
+        self.behind_run = 0
+        self.seen = set()
+
+    def _anchor(self, now: float, seq: int, reset: bool = False):
+        self.newest = (now, seq)
+        self.behind_run = 0
+        if reset: self.seen.clear()
+        self.seen.add(seq)
+        if len(self.seen) > 2 * REORDER_WINDOW:
+            self.seen = {s for s in self.seen if s >= seq - REORDER_WINDOW}
+
     def _compare(self, seq16: int, timestamp: Optional[float], mode: str) -> SlipResult:
         seq = self.unwrap.push(seq16)
         now = time.monotonic() if timestamp is None else timestamp
-        if self.previous is None:
-            self.previous = (now, seq)
+        if self.newest is None:
+            self._anchor(now, seq)
+            self.last_arrival, self.last_seq = now, seq
             return SlipResult(False, seq, 0.0, 0.0, 0.0, mode=mode)
-        prev_ts, prev_seq = self.previous
-        elapsed = max(0.0, (now - prev_ts) * 1000.0)
-        seq_delta = seq - prev_seq
-        paused = elapsed > PAUSE_MS
-        expected = abs(seq_delta) * SLOT_MS
+        newest_ts, newest_seq = self.newest
+        paused = (now - self.last_arrival) * 1000.0 > PAUSE_MS
+        delta = seq - newest_seq
+        elapsed = max(0.0, (now - newest_ts) * 1000.0)
+        expected = delta * SLOT_MS
         jump = elapsed - expected
+        self.behind_run = self.behind_run + 1 if delta <= 0 and seq == self.last_seq + 1 else 0
+        restarted = delta < -REORDER_WINDOW or self.behind_run >= RESTART_RUN
+        self.last_arrival, self.last_seq = now, seq
+        if paused or restarted:
+            self._anchor(now, seq, reset=True)
+            return SlipResult(False, seq, elapsed, expected, jump, paused, mode, None, delta)
+
+        slipped = abs(jump) >= SLIP_MS
+        types = set()
         anomaly = None
-        if not paused:
-            if seq_delta < 0:
-                anomaly = "REORDER"
-            elif seq_delta == 0 and elapsed >= SLOT_MS + SLIP_MS:
-                anomaly = "STALL"
-            elif jump >= SLIP_MS:
-                anomaly = "HOLD"
-            elif jump <= -SLIP_MS and seq_delta > 0:
-                anomaly = "BURST"
-            elif abs(jump) >= SLIP_MS:
-                anomaly = "TIMING"
-        flagged = anomaly is not None
-        self.previous = (now, seq)
-        if flagged:
+        if seq in self.seen:
+            types.add("DUPLICATE")
+            anomaly = "DUPLICATE"
+            if delta == 0 and elapsed >= SLOT_MS + SLIP_MS: anomaly = "STALL"
+        elif delta < 0: anomaly = "REORDER"
+        elif jump >= SLIP_MS: anomaly = "HOLD"
+        elif jump <= -SLIP_MS: anomaly = "BURST"
+        elif slipped: anomaly = "TIMING"
+        if anomaly: types.add(anomaly)
+        if slipped: types.add("SLIP")
+
+        if delta > 0: self._anchor(now, seq)
+        else: self.seen.add(seq)
+        if anomaly:
             self.count += 1
             self.counts[anomaly] = self.counts.get(anomaly, 0) + 1
-        return SlipResult(flagged, seq, elapsed, expected, jump, paused, mode, anomaly, seq_delta)
+        return SlipResult(anomaly is not None, seq, elapsed, expected, jump, False, mode, anomaly, delta, frozenset(types))
     def inspect(self, payload: bytes, timestamp: Optional[float] = None) -> Optional[SlipResult]:
         """P2P 0000 packets: 16-bit sequence at payload bytes 2-3."""
-        if len(payload) < 6 or payload[:2] != b'\\x00\\x00': return None
+        if len(payload) < 6 or payload[:2] != b'\x00\x00': return None
         return self._compare(int.from_bytes(payload[2:4], 'big'), timestamp, "p2p")
     def inspect_client_server(self, payload: bytes, timestamp: Optional[float] = None) -> Optional[SlipResult]:
         """F188 relay packets: reverse-engineered server counter at bytes 9-10."""
-        if len(payload) < 11 or payload[:2] != b'\\xf1\\x88': return None
+        if len(payload) < 11 or payload[:2] != b'\xf1\x88': return None
         raw = int.from_bytes(payload[9:11], 'big')
         seq = (0xFFFF - (raw ^ CS_SERVER_MASK)) & 0xFFFF
         return self._compare(seq, timestamp, "client-server")
@@ -87,7 +122,7 @@ def build_parser():
     p = argparse.ArgumentParser(description='Detect/block eFootball P2P and client-server UDP timing anomaly candidates.')
     p.add_argument('--backend', choices=('linux','windows'))
     p.add_argument('--monitor-only', action='store_true')
-    p.add_argument('--block-anomalies', default='all', help='Comma-separated anomaly types to drop: HOLD,BURST,STALL,REORDER,TIMING; default all. Use none to allow all.')
+    p.add_argument('--block-anomalies', default='all', help='Comma-separated anomaly types to drop: ' + ','.join(ANOMALY_TYPES) + '; default all. Use none to allow all.')
     p.add_argument('--log-level', choices=('debug','info','warning','error'), default='info')
     p.add_argument('--queue-num', type=int, default=230)
     p.add_argument('--filter', help='backend-specific packet filter override')
@@ -96,7 +131,7 @@ def build_parser():
 def main():
     args = build_parser().parse_args()
     logging.basicConfig(level=getattr(logging,args.log_level.upper()), format='%(asctime)s %(levelname)s %(message)s')
-    valid_types = {'HOLD', 'BURST', 'STALL', 'REORDER', 'TIMING'}
+    valid_types = set(ANOMALY_TYPES)
     requested = args.block_anomalies.strip().upper()
     if requested == 'ALL': args.block_types = valid_types
     elif requested == 'NONE': args.block_types = set()

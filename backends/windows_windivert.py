@@ -4,9 +4,10 @@ from anticheat import SlipClassifier
 from match_session import MatchSessionTracker
 
 # Payload-index expressions in WinDivert filters can be brittle across driver/
-# package versions. Capture inbound UDP broadly and perform protocol matching
-# against packet.payload in Python instead.
-DEFAULT_FILTER = "inbound and udp"
+# package versions. Capture UDP broadly and perform protocol matching against
+# packet.payload in Python instead. Both directions are required: client-server
+# activation needs the OUTBOUND E660 pairing request before the inbound F088.
+DEFAULT_FILTER = "udp"
 
 def run(args, classifier):
     try:
@@ -22,7 +23,7 @@ def run(args, classifier):
                  sorted(args.block_types), args.monitor_only)
     try:
         with pydivert.WinDivert(expression) as divert:
-            logging.info("WinDivert handle opened; waiting for inbound UDP packets.")
+            logging.info("WinDivert handle opened; waiting for UDP packets.")
             for packet in divert:
                 captured += 1
                 try:
@@ -34,8 +35,8 @@ def run(args, classifier):
                     mode = sessions.observe(payload, inbound, flow, time.monotonic())
                     if mode is not None:
                         matched += 1
-                        logging.info("eFootball session data recognized: mode=%s flow=%s:%s -> %s:%s",
-                                     mode, packet.src_addr, packet.src_port, packet.dst_addr, packet.dst_port)
+                        logging.debug("eFootball session data recognized: mode=%s flow=%s:%s -> %s:%s",
+                                      mode, packet.src_addr, packet.src_port, packet.dst_addr, packet.dst_port)
                     elif inbound and payload[:2] in (b"\x00\x00", b"\xf1\x88", b"\xf0\x88", b"\xe6\x60", b"\x08\x0b", b"\x09\x0b"):
                         matched += 1
                         logging.debug("eFootball protocol signature seen: %s payload_len=%d flow=%s",
@@ -47,12 +48,12 @@ def run(args, classifier):
                     stream = streams.setdefault(flow, SlipClassifier())
                     result = stream.inspect(payload, time.monotonic()) if mode == "p2p" else stream.inspect_client_server(payload, time.monotonic())
                     processed += 1
-                    if result and result.slip and result.anomaly_type in args.block_types:
-                        msg = "%s %s seq=%d seq_delta=%+d timing_delta=%+.1fms elapsed=%.1fms expected=%.1fms" % (mode, result.anomaly_type, result.sequence, result.sequence_delta, result.jump_ms, result.elapsed_ms, result.expected_ms)
+                    if result and result.slip and result.types & args.block_types:
+                        msg = "%s %s seq=%d seq_delta=%+d timing_delta=%+.1fms elapsed=%.1fms expected=%.1fms" % (mode, "+".join([result.anomaly_type] + sorted(result.types - {result.anomaly_type})), result.sequence, result.sequence_delta, result.jump_ms, result.elapsed_ms, result.expected_ms)
                         if args.monitor_only:
                             logging.warning("DETECTED (MONITOR ONLY; packet allowed): %s", msg); divert.send(packet)
                         else:
-                            logging.warning("BLOCKED %s PACKET: %s", msg)
+                            logging.warning("BLOCKED %s PACKET: %s", result.anomaly_type, msg)
                         continue
                     divert.send(packet)
                 except Exception:

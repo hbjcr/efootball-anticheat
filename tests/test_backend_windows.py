@@ -1,0 +1,78 @@
+"""Runs the real Windows backend loop against a stub WinDivert driver.
+
+The classifier tests alone cannot catch a backend that never activates, or a
+broken log call, so these push packets through run() and check what is dropped.
+"""
+import sys, types, unittest
+from unittest import mock
+
+from anticheat import ANOMALY_TYPES
+from backends import windows_windivert
+
+ALL = set(ANOMALY_TYPES)
+PEER, LOCAL = "203.0.113.1", "10.0.0.30"
+
+def packet(t, payload, inbound=True):
+    src, dst = (PEER, LOCAL) if inbound else (LOCAL, PEER)
+    return types.SimpleNamespace(t=t, src_addr=src, dst_addr=dst, src_port=5735, dst_port=5735,
+                                 payload=payload, is_inbound=inbound, udp=True)
+
+def p2p(seq):
+    return b"\x00\x00" + seq.to_bytes(2, "big") + bytes(12)
+
+def cs(seq):
+    raw = (0xFFFF - seq) ^ 0x113F
+    return b"\xf1\x88" + bytes(7) + raw.to_bytes(2, "big") + bytes(13)
+
+def run(packets, monitor_only=False, block=ALL):
+    sent, clock = [], [0.0]
+    class Divert:
+        def __init__(self, expression): self.inbound_only = "inbound" in expression
+        def __enter__(self): return self
+        def __exit__(self, *exc): return False
+        def __iter__(self):
+            for p in packets:
+                clock[0] = p.t
+                if self.inbound_only and not p.is_inbound: continue
+                yield p
+        def send(self, p): sent.append(p)
+    args = types.SimpleNamespace(filter=None, block_types=block, monitor_only=monitor_only)
+    with mock.patch.dict(sys.modules, {"pydivert": types.SimpleNamespace(WinDivert=Divert)}), \
+         mock.patch("time.monotonic", lambda: clock[0]):
+        windows_windivert.run(args, None)
+    return [p for p in packets if not any(p is s for s in sent)]
+
+class WindowsBackendTests(unittest.TestCase):
+    def stream(self, build, prefix=()):
+        """150 clean packets, then one arriving 100 ms late."""
+        out = list(prefix) + [packet(1 + i / 54, build(i)) for i in range(150)]
+        return out + [packet(1 + 149 / 54 + 0.1, build(150))]
+
+    def test_p2p_hold_is_dropped_and_logged(self):
+        packets = self.stream(p2p)
+        with self.assertLogs(level="WARNING") as logs:
+            dropped = run(packets)
+        self.assertEqual(len(dropped), 1)
+        self.assertIs(dropped[0], packets[-1])
+        self.assertIn("BLOCKED HOLD PACKET", logs.records[0].getMessage())
+
+    def test_client_server_activates_and_drops(self):
+        handshake = [packet(0.5, b"\xe6\x60" + bytes(20), inbound=False),
+                     packet(0.6, b"\xf0\x88" + bytes(20))]
+        packets = self.stream(cs, handshake)
+        dropped = run(packets)
+        self.assertEqual(len(dropped), 1)
+        self.assertIs(dropped[0], packets[-1])
+
+    def test_monitor_only_and_unselected_types_pass(self):
+        self.assertEqual(run(self.stream(p2p), monitor_only=True), [])
+        self.assertEqual(run(self.stream(p2p), block={"BURST"}), [])
+
+    def test_slip_and_duplicate_can_be_selected(self):
+        packets = self.stream(p2p)
+        self.assertEqual(run(packets, block={"SLIP"}), [packets[-1]])
+        packets.insert(121, packet(packets[120].t + .001, p2p(120)))
+        self.assertEqual(run(packets, block={"DUPLICATE"}), [packets[121]])
+
+if __name__ == "__main__":
+    unittest.main()

@@ -39,12 +39,12 @@ def run(args, classifier):
                 packet.accept(); return
             stream = streams.setdefault(flow, SlipClassifier())
             result = stream.inspect(payload, time.monotonic()) if mode == "p2p" else stream.inspect_client_server(payload, time.monotonic())
-            if result and result.slip and result.anomaly_type in args.block_types:
-                msg = "%s %s seq=%d seq_delta=%+d timing_delta=%+.1fms elapsed=%.1fms expected=%.1fms" % (mode, result.anomaly_type, result.sequence, result.sequence_delta, result.jump_ms, result.elapsed_ms, result.expected_ms)
+            if result and result.slip and result.types & args.block_types:
+                msg = "%s %s seq=%d seq_delta=%+d timing_delta=%+.1fms elapsed=%.1fms expected=%.1fms" % (mode, "+".join([result.anomaly_type] + sorted(result.types - {result.anomaly_type})), result.sequence, result.sequence_delta, result.jump_ms, result.elapsed_ms, result.expected_ms)
                 if args.monitor_only:
                     logging.warning("DETECTED (MONITOR ONLY; packet allowed): %s", msg); packet.accept()
                 else:
-                    logging.warning("BLOCKED %s PACKET: %s", msg); packet.drop()
+                    logging.warning("BLOCKED %s PACKET: %s", result.anomaly_type, msg); packet.drop()
             else:
                 packet.accept()
         except Exception:
