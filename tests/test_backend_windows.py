@@ -12,6 +12,8 @@ from backends import windows_windivert
 ALL = set(ANOMALY_TYPES)
 PEER, LOCAL = "203.0.113.1", "10.0.0.30"
 
+priorities = []  # priority of each handle opened by the last run()
+
 def packet(t, payload, inbound=True):
     src, dst = (PEER, LOCAL) if inbound else (LOCAL, PEER)
     return types.SimpleNamespace(t=t, src_addr=src, dst_addr=dst, src_port=5735, dst_port=5735,
@@ -26,8 +28,11 @@ def cs(seq):
 
 def run(packets, monitor_only=False, block=ALL):
     sent, clock = [], [0.0]
+    priorities.clear()
     class Divert:
-        def __init__(self, expression): self.inbound_only = "inbound" in expression
+        def __init__(self, expression, priority=0):
+            self.inbound_only = "inbound" in expression
+            priorities.append(priority)
         def __enter__(self): return self
         def __exit__(self, *exc): return False
         def __iter__(self):
@@ -67,6 +72,10 @@ class WindowsBackendTests(unittest.TestCase):
     def test_monitor_only_and_unselected_types_pass(self):
         self.assertEqual(run(self.stream(p2p), monitor_only=True), [])
         self.assertEqual(run(self.stream(p2p), block={"BURST"}), [])
+
+    def test_opens_at_highest_windivert_priority(self):
+        run([])
+        self.assertEqual(priorities, [30000])
 
     def test_slip_and_duplicate_can_be_selected(self):
         packets = self.stream(p2p)

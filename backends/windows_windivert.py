@@ -9,6 +9,10 @@ from match_session import MatchSessionTracker
 # activation needs the OUTBOUND E660 pairing request before the inbound F088.
 DEFAULT_FILTER = "udp"
 
+# WINDIVERT_PRIORITY_HIGHEST: see packets before any other WinDivert program.
+# Order is undefined if another program also uses this value.
+PRIORITY = 30000
+
 def run(args, classifier):
     try:
         import pydivert
@@ -18,11 +22,11 @@ def run(args, classifier):
     expression = args.filter or DEFAULT_FILTER
     streams, sessions = {}, MatchSessionTracker()
     captured = matched = processed = 0
-    logging.info("Starting WinDivert capture. Filter=%r", expression)
+    logging.info("Starting WinDivert capture. Filter=%r priority=%d", expression, PRIORITY)
     logging.info("Protocol signatures will be matched in Python; anomaly blocking=%s; monitor-only=%s",
                  sorted(args.block_types), args.monitor_only)
     try:
-        with pydivert.WinDivert(expression) as divert:
+        with pydivert.WinDivert(expression, priority=PRIORITY) as divert:
             logging.info("WinDivert handle opened; waiting for UDP packets.")
             for packet in divert:
                 captured += 1
