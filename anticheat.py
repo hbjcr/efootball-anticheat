@@ -5,6 +5,8 @@ import argparse, logging, logging.handlers, queue, shutil, sys, time
 from dataclasses import dataclass
 from typing import Optional
 
+__version__ = "0.1.0-beta.1"
+
 SLOT_MS = 1000.0 / 54.0
 SLIP_MS = 40.0
 PAUSE_MS = 250.0   # past this the sequence-vs-clock comparison is re-anchored
@@ -173,6 +175,7 @@ class Console(logging.StreamHandler):
 
 def build_parser():
     p = argparse.ArgumentParser(description='Detect/block eFootball P2P and client-server UDP timing anomaly candidates.')
+    p.add_argument('--version', action='version', version=f'%(prog)s {__version__}')
     p.add_argument('--backend', choices=('linux','windows'))
     p.add_argument('--monitor-only', action='store_true')
     p.add_argument('--limit-outbound', action='store_true', help='Limit outbound game packets to the clean inbound budget; disabled by default.')
