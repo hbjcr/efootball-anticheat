@@ -141,7 +141,8 @@ def run(args, classifier):
                     if decision.mode is None:
                         divert.send(packet)
                         continue
-                    processed += 1
+                    if inbound:          # chk counts inbound game packets inspected, not outbound
+                        processed += 1
                     if not decision.flagged:
                         divert.send(packet)
                     elif args.monitor_only:
