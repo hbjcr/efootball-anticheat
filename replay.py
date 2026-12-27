@@ -7,7 +7,7 @@ ones the blocker let through, with the reason.
 import csv, ipaddress, struct
 from collections import Counter
 
-from engine import Engine
+from engine import Engine, PacketRate
 
 SLOT = 1000.0 / 54.0
 # efootball-monitor src/p2p_delay.rs: SLIP_MS, STALL_MS, BUNCH_MS, PAUSE_MS, RATE_LOW, RATE_NOMINAL
@@ -137,6 +137,7 @@ class Flow:
         self.packets = self.inspected = self.slips = 0
         self.blocked, self.missed, self.seconds = Counter(), Counter(), Counter()
         self.audit = Audit()
+        self.rate = PacketRate()
 
 REORDER_OFF = "out of order, still delivered (REORDER is not selected)"
 
@@ -179,6 +180,7 @@ def analyze(packets, block_types, max_drop_run=0, local_ip=None):
         f.inspected += decision.mode is not None
         f.seconds[int((ms - f.first) // 1000)] += 1
         kinds, gap = f.audit.check(game[1], ms)
+        if decision.mode: f.rate.add(seconds, not decision.result.types)
         if decision.drop:
             f.blocked[decision.result.anomaly_type] += 1
             f.slips += "SLIP" in decision.result.types
@@ -214,6 +216,7 @@ def run_replay(args):
         for reason, count in sorted(bad.items(), key=lambda x: -x[1]): print(f"    {count:6d}  {reason}")
         for reason in EXPECTED:
             if f.missed[reason]: print(f"  Passed by design: {f.missed[reason]}  {reason}")
+        print("  Packets per second, average: total %.1f, clean %.1f" % f.rate.average())
         whole = [f.seconds[s] for s in range(1, int((f.last - f.first) // 1000))]
         slow = [c for c in whole if RATE_LOW <= c < RATE_NOMINAL]
         if whole:

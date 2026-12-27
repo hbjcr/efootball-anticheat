@@ -63,7 +63,8 @@ def run(args, classifier):
                     if last_status is None: last_status = now
                     elif now - last_status >= STATUS_S:
                         last_status = now
-                        logging.info("Running%s: %s", " (MONITOR ONLY, NOT BLOCKING)" if args.monitor_only else "", totals(), extra={"status": True})
+                        logging.info("Running%s: packets/s total=%d clean=%d | %s", " (MONITOR ONLY, NOT BLOCKING)" if args.monitor_only else "",
+                                     *engine.rate.current, totals(), extra={"status": True})
                     decision = engine.process(payload, inbound, flow, now)
                     if decision.mode is None:
                         divert.send(packet); continue
