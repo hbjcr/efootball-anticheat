@@ -1,6 +1,6 @@
 """Linux NFQUEUE backend with protocol match-state gating."""
 import logging, time, ipaddress
-from slip_blocker import SlipClassifier
+from anticheat import SlipClassifier
 from match_session import MatchSessionTracker
 
 def _is_local(addr):
