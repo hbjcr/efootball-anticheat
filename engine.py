@@ -27,11 +27,13 @@ class PacketRate:
         self.start = None
         self.bucket, self.current, self.sums = [0, 0], (0, 0), [0, 0]
         self.seconds = self.empty = 0
+        self.has_completed = False
 
     def tick(self, now):
         """Close every second that has ended. Call it for any packet, so a stalled match reads 0."""
         while self.start is not None and now - self.start >= 1.0:
             self.current = tuple(self.bucket)
+            self.has_completed = True
             self.sums = [a + b for a, b in zip(self.sums, self.bucket)]
             self.empty += 1                 # empty seconds count only if more packets follow
             if self.bucket[0]: self.seconds, self.empty = self.seconds + self.empty, 0
@@ -61,7 +63,7 @@ class Engine:
             reverse = MatchSessionTracker.reverse(flow)
             active_mode = ("p2p" if reverse in self.sessions.p2p_active else
                            "client-server" if reverse in self.sessions.cs_active else None)
-            if active_mode and self.rate.start is not None:
+            if active_mode and self.rate.has_completed:
                 budget = self.rate.current[1]  # clean packets in the most recently completed second
                 bucket = int(now)
                 key = (reverse, bucket)
