@@ -1,0 +1,10 @@
+# Match captures never belong here: they are large and contain other players' IP addresses.
+*.pcap
+*.pcapng
+*.cap
+# --replay output
+*.csv
+replay-report.txt
+.venv/
+__pycache__/
+*.pyc

@@ -1,21 +1,55 @@
 # efootball-anticheat
 
-Standalone experimental eFootball P2P and client-server SLIP detector and packet blocker. This is a separate project from **efootball-monitor**; it intercepts packets directly through OS packet-filter drivers and does not need the Rust monitor to feed it traffic.
+Standalone experimental tool that detects and blocks eFootball packets with timing anomalies, in P2P and client-server matches. It can also check a recorded match offline. This is a separate project from **efootball-monitor**; it intercepts packets directly through OS packet-filter drivers and does not need the monitor running.
 
 > **Experimental / use at your own risk.** This tool is designed to block candidate packets by default; it is not merely a monitor. Packet drops can cause lag, match disruption, or disconnection, and a SLIP-like timing anomaly is not proof of cheating. Keep local/router management access available and know how to stop the process/remove the queue rule to restore normal traffic. Monitor-only mode is optional for troubleshooting, not the normal operating mode.
 
+## What it can and cannot do
+
+- It drops packets that arrive off schedule, repeated or out of order, before the game sees them.
+- It cannot give lost time back. When a late packet arrives, the delay has already happened, and dropping it can add to the wait.
+- It cannot stop an opponent whose stream simply runs slow (for example 50 packets a second instead of about 54). Each packet looks normal and the missing ones were never sent. In two real P2P matches, 86% and 97.5% of the time the opponent's stream fell behind came from packets like these.
+
 ## Detection logic
 
-The blocker recognizes eFootball protocol signatures described in the companion `efootball-monitor` project and only runs sequence timing detection on matching game-data packets:\n\n- **P2P:** inbound UDP payload `00 00`, sequence at bytes 2–3 (16-bit big-endian).\n- **Client-server:** inbound relay payload `F1 88`, reverse-engineered server counter at bytes 9–10 decoded with mask `0x113F` as documented in `efootball-monitor/docs/PROTOCOL.md`.\n\n**Match activation:** P2P game-data packets are counted per UDP flow and SLIP inspection starts after 100 inbound `00 00` packets, matching the monitor's session threshold. Client-server detection requires an outbound `E660` relay pairing followed by the matching inbound `F088` reply; only subsequent inbound `F188` data on that relay flow is analyzed. A 3-second game-data idle timeout resets active flow state. Handshake/menu packets are passed through without SLIP logs or drops. This is a lightweight lifecycle gate, not a complete port of the monitor's matchmaking/keep-alive state machine.\n\nBoth counters are unwrapped across 16-bit rollover. Expected timing is 54 packets/sec (about 18.52 ms per sequence step); an absolute timing deviation of at least 40 ms is flagged. Intervals over 250 ms are treated as pauses/re-anchors, not flags. The packet arriving at the end of the anomalous interval is the candidate; the tool cannot retroactively drop an earlier packet. Client-server counter offsets/masks are reverse-engineered and may become invalid after game updates.\n\n**Named anomaly classifications** (logged on each candidate):\n\n- **HOLD:** elapsed time is at least 40 ms longer than sequence-based expected timing.\n- **BURST:** sequence advances faster than elapsed time by at least 40 ms (often multiple sequence steps in one short interval).\n- **STALL:** sequence counter repeats while the interval exceeds one expected slot plus the 40 ms tolerance.\n- **REORDER:** sequence moves backward without being interpreted as a 16-bit rollover.\n- **TIMING:** other deviations meeting the 40 ms threshold that do not fit the above patterns.\n\nThese are packet-timing pattern labels, not proof that a specific cheat or manipulation tool was used. Normal jitter, reordering, congestion, and game behavior can produce candidates. Counts are maintained by type per classifier stream; the backend logs the label, sequence delta, elapsed time, expected time, and timing delta.
+The blocker recognizes eFootball protocol signatures described in the companion `efootball-monitor` project and only runs sequence timing detection on matching game-data packets:
+
+- **P2P:** inbound UDP payload `00 00`, sequence at bytes 2–3 (16-bit big-endian).
+- **Client-server:** inbound relay payload `F1 88`, reverse-engineered server counter at bytes 9–10 decoded with mask `0x113F` as documented in `efootball-monitor/docs/PROTOCOL.md`.
+
+**Match activation:** P2P game-data packets are counted per UDP flow and SLIP inspection starts after 100 inbound `00 00` packets, matching the monitor's session threshold. Client-server detection requires an outbound `E660` relay pairing followed by the matching inbound `F088` reply; only subsequent inbound `F188` data on that relay flow is analyzed. A 3-second game-data idle timeout resets active flow state. Handshake/menu packets are passed through without SLIP logs or drops. This is a lightweight lifecycle gate, not a complete port of the monitor's matchmaking/keep-alive state machine.
+
+Both counters are unwrapped across 16-bit rollover. Expected timing is 54 packets/sec (about 18.52 ms per sequence step); an absolute timing deviation of at least 40 ms is flagged. A gap over 250 ms re-anchors the timing; the packet that ends it is a HOLD unless the gap is over 3 seconds, which is treated as an idle stream. The packet arriving at the end of the anomalous interval is the candidate; the tool cannot retroactively drop an earlier packet. Client-server counter offsets/masks are reverse-engineered and may become invalid after game updates.
+
+**Named anomaly classifications** (logged on each candidate). Timing is measured from the newest sequence seen on the stream:
+
+- **SLIP:** arrival time and sequence disagree by at least 40 ms in either direction. This is the monitor's SLIP rule. It overlaps BURST, STALL and most HOLDs, so a packet can be logged as `HOLD+SLIP`. It is not applied across a gap over 250 ms.
+- **HOLD:** a new sequence arrives at least 40 ms later than expected, or any packet follows an arrival gap over 70 ms (the monitor's HOLD rule), up to 3 seconds.
+- **BURST:** the sequence runs ahead of the clock by at least 40 ms. The normally numbered catch-up packets released right after a HOLD do not match; they are allowed.
+- **STALL:** the newest sequence repeats after more than one slot plus 40 ms (also a DUPLICATE).
+- **REORDER:** a sequence not seen before arrives after a newer one.
+- **DUPLICATE:** a sequence that already arrived arrives again.
+- **TIMING:** reserved for deviations that fit none of the above. The current rules cover every case, so it does not fire.
+
+A sequence more than 256 behind the newest, or 10 consecutive steps counting up from behind it, is treated as a restarted counter: the classifier re-anchors instead of dropping the whole stream.
+
+**Drop limit (off by default):** every flagged packet is dropped. If the stream slows to about 13 packets a second or less, that means every packet, and the match can freeze. `--max-drop-run 2` caps it: after 2 new-data packets dropped in a row, packets pass until one arrives on time. Duplicates are always dropped.
+
+REORDER also happens on ordinary connections: 151 of 22,678 packets in a real client-server match. In one real P2P match it was 532 of 54,362, each packet less than 1 ms behind its neighbour, which is too little to affect timing. To leave it out: `--block-anomalies SLIP,HOLD,BURST,STALL,TIMING,DUPLICATE`.
+
+These are packet-timing pattern labels, not proof that a specific cheat or manipulation tool was used. Normal jitter, reordering, congestion, and game behavior can produce candidates. The backend logs the label, sequence delta, elapsed time, expected time, and timing delta.
 
 ## Repository layout
 
 Run commands from the **root of this repository**, where `anticheat.py` and the `backends/` directory are both present:
 
 - `anticheat.py` — shared classifier and command-line entry point
+- `match_session.py` — recognizes when a match starts and ends
 - `backends/windows_windivert.py` — Windows packet interception
 - `backends/linux_nfqueue.py` — Linux Netfilter NFQUEUE interception
-- `tests/` — classifier tests
+- `engine.py` — per-packet decision, shared by live blocking and `--replay`
+- `replay.py` — capture reader, audit and report for `--replay`
+- `tests/` — tests
 
 If Python says `ModuleNotFoundError: No module named 'backends'`, you are likely running the script from the old `efootball-monitor` checkout or copied only the main script. Clone/open this repository instead; do not copy this file into the Rust monitor folder.
 
@@ -57,7 +91,7 @@ Open **PowerShell as Administrator**, change to the repository root, then launch
 .\.venv\Scripts\python.exe anticheat.py --backend windows --log-level info
 ```
 
-All classified anomaly types (HOLD, BURST, STALL, REORDER, TIMING) are blocked by default; use `--block-anomalies HOLD,BURST` to select a subset or `--block-anomalies none` to allow all. `--monitor-only` overrides blocking and allows every packet while logging candidates. The default WinDivert filter captures inbound UDP broadly, then checks eFootball signatures in Python; this avoids depending on payload-index filter syntax that may not work consistently across WinDivert versions. The console reports capture startup, first packet, and every 10,000 packets. Run with `--log-level debug` to see signature matches before the match gate activates. Captured packets are reinjected unless the anomaly blocker explicitly drops one. Use `--filter` to override the capture filter. Keep the console open while playing. Stop the blocker with **Ctrl+C** to stop interception and return to normal packet handling. If the game disconnects or networking becomes unstable, stop it immediately.
+All classified anomaly types (SLIP, HOLD, BURST, STALL, REORDER, TIMING, DUPLICATE) are blocked by default; use `--block-anomalies HOLD,BURST` to select a subset or `--block-anomalies none` to allow all. `--monitor-only` overrides blocking and allows every packet while logging candidates. The default WinDivert filter captures UDP broadly in both directions (client-server activation needs the outbound E660), then checks eFootball signatures in Python; this avoids depending on payload-index filter syntax that may not work consistently across WinDivert versions. The console reports startup, then a `Running` line at the bottom of the window that updates in place while UDP traffic is flowing. `game packets/s received N/54 clean N/54` shows how many of the 54 game packets expected each second arrived in the last one, and how many of those were clean (no anomaly of any type). Only eFootball match data is counted. A second can read 53 or 55 on a normal connection, and duplicates can push `received` over 54. Packets are counted as they arrive, before blocking, the same way efootball-monitor does. `UDP packets` counts all UDP on the PC, not only the game. A `Totals` line is printed when you stop it. Run with `--log-level debug` to see signature matches before the match gate activates. Captured packets are reinjected unless the anomaly blocker explicitly drops one. Use `--filter` to override the capture filter. The blocker opens at WinDivert's highest priority (30000), so it sees packets before other WinDivert programs; avoid running another one at the same priority, because the order is then undefined. Network adapter filter drivers such as Npcap still see incoming packets first. Keep the console open while playing. Stop the blocker with **Ctrl+C** to stop interception and return to normal packet handling. If the game disconnects or networking becomes unstable, stop it immediately.
 
 ### 5. Optional diagnostic monitor mode
 
@@ -69,11 +103,12 @@ Monitor-only is for troubleshooting; it does not drop detected candidates. Run f
 
 ### 6. Troubleshooting
 
-### 6. Troubleshooting
-
 - `ModuleNotFoundError: No module named 'backends'`: run from the standalone repository root; ensure the `backends` folder is alongside `anticheat.py`.
 - `pydivert` import error: activate the virtual environment and reinstall with `python -m pip install -r requirements.txt`.
 - Driver/access errors: run the terminal as Administrator and check the WinDivert/pydivert install notes for your Python and Windows version.
+- Reading the log: `BLOCKED` was dropped, `DETECTED (MONITOR ONLY...)` was let through because of `--monitor-only`, and `ALLOWED (DROP LIMIT)` was let through because of `--max-drop-run`. The `Running` line shows the totals.
+- efootball-monitor still shows anomalies: expected. It captures below WinDivert, so on the same PC it sees packets before the blocker drops them.
+- The match freezes: stop the blocker with **Ctrl+C**, then try `--max-drop-run 2`.
 - No detections: the game may not be using the protocol/flow the prototype expects, or the client-server counter format may have changed. No detections does not prove the feature is working or that no anomalies exist.
 
 ## Linux installation and use (Ubuntu/Debian host)
@@ -106,13 +141,14 @@ python -m pip install -r requirements.txt
 
 ### 3. Add a narrowly scoped NFQUEUE rule
 
-First identify the gaming PC's stable LAN IP and the actual eFootball UDP port(s) in use. Do **not** queue all forwarded UDP traffic. Replace `PC_IP`, `WAN_IF`, `LAN_IF`, and `GAME_UDP_PORT` below with your real values. This example queues inbound forwarded UDP traffic destined for that PC and port:
+First identify the gaming PC's stable LAN IP and the actual eFootball UDP port(s) in use. Do **not** queue all forwarded UDP traffic. Replace `PC_IP`, `WAN_IF`, `LAN_IF`, and `GAME_UDP_PORT` below with your real values. `GAME_UDP_PORT` is the port on the PC. Both directions are needed: client-server detection only starts after it sees the PC's outbound `E660` request.
 
 ```bash
 sudo iptables -I FORWARD 1 -i WAN_IF -o LAN_IF -p udp -d PC_IP --dport GAME_UDP_PORT -j NFQUEUE --queue-num 230 --queue-bypass
+sudo iptables -I FORWARD 1 -i LAN_IF -o WAN_IF -p udp -s PC_IP --sport GAME_UDP_PORT -j NFQUEUE --queue-num 230 --queue-bypass
 ```
 
-Example interface names vary (e.g. `eth0`, `wan0`, `br0`); confirm them before adding the rule. `--queue-bypass` allows traffic to continue if the userspace queue listener is absent. The rule only covers the specified destination port; actual game traffic may use dynamic ports or additional directions, so verify the traffic before expanding the rule.
+Example interface names vary (e.g. `eth0`, `wan0`, `br0`); confirm them before adding the rule. `--queue-bypass` allows traffic to continue if the userspace queue listener is absent. The rules only cover that one port; actual game traffic may use dynamic ports, so verify the traffic before expanding the rule.
 
 ### 4. Run the blocker (normal operation)
 
@@ -122,7 +158,7 @@ With the scoped NFQUEUE rule installed, start the listener as root from the repo
 sudo .venv/bin/python anticheat.py --backend linux --queue-num 230 --log-level info
 ```
 
-All classified anomaly types (HOLD, BURST, STALL, REORDER, TIMING) are blocked by default; use `--block-anomalies HOLD,BURST` to select a subset or `--block-anomalies none` to allow all. `--monitor-only` overrides blocking and allows every packet while logging candidates. Keep the listener running while the game is active. Stop it with **Ctrl+C**; because the rule uses `--queue-bypass`, traffic should continue normally when the listener is not running. Verify this behavior on your system before relying on it. Stop immediately if the game or network becomes unstable.
+All classified anomaly types (SLIP, HOLD, BURST, STALL, REORDER, TIMING, DUPLICATE) are blocked by default; use `--block-anomalies HOLD,BURST` to select a subset or `--block-anomalies none` to allow all. `--monitor-only` overrides blocking and allows every packet while logging candidates. Keep the listener running while the game is active. Stop it with **Ctrl+C**; because the rule uses `--queue-bypass`, traffic should continue normally when the listener is not running. Verify this behavior on your system before relying on it. Stop immediately if the game or network becomes unstable.
 
 ### 5. Optional diagnostic monitor mode
 
@@ -134,10 +170,11 @@ sudo .venv/bin/python anticheat.py --backend linux --queue-num 230 --monitor-onl
 
 ### 6. Remove the firewall rule
 
-Remove the same rule you added (substitute the same interface/IP/port values):
+Remove the same rules you added (substitute the same interface/IP/port values):
 
 ```bash
 sudo iptables -D FORWARD -i WAN_IF -o LAN_IF -p udp -d PC_IP --dport GAME_UDP_PORT -j NFQUEUE --queue-num 230 --queue-bypass
+sudo iptables -D FORWARD -i LAN_IF -o WAN_IF -p udp -s PC_IP --sport GAME_UDP_PORT -j NFQUEUE --queue-num 230 --queue-bypass
 ```
 
 Confirm it is gone with `sudo iptables -S FORWARD`. If you use another firewall manager or nftables directly, adapt the rule there; do not mix untracked rules into a managed firewall configuration.
@@ -154,6 +191,20 @@ The Linux backend is intended to run on Linux, but **ASUSwrt-Merlin compatibilit
 
 Do not assume Ubuntu package commands work on Asuswrt-Merlin. Do not add queue rules until the backend starts successfully and you have confirmed the exact game host, interfaces, and UDP ports. Router firewall rules may be recreated on reboot; this README does not install persistent rules or provide a firmware-specific startup script.
 
+## Check a capture (`--replay`)
+
+Runs a recorded match through the same decision code as the live blocker and reports what gets blocked. It works on any OS, with no driver and no administrator rights:
+
+```powershell
+.\.venv\Scripts\python.exe anticheat.py --replay session.pcap --csv results.csv
+```
+
+It reads `.pcap` and `.pcapng` from `efootball-monitor --record`, Wireshark or tcpdump. The capture needs both directions and, for client-server matches, the start of the match.
+
+A separate audit then applies efootball-monitor's own per-packet rules (SLIP, HOLD, duplicate, reorder) and lists every anomaly that got past the blocker, with the reason. The last line is the result, and the exit code is 0 if nothing got past, 1 if something did and 2 if no match was found. Blocked packets are counted once, under their most specific type; `of which SLIP` says how many were also SLIPs. `--csv` lists each packet with its number in the capture, so you can find it in Wireshark. `--block-anomalies` and `--max-drop-run` apply as in live use. Add `--local-ip` if the gaming PC has a public or VPN address in the capture.
+
+A replay shows which packets the blocker would drop. It cannot show how the game would have reacted, and it does not prove what a live session dropped: a capture on the same PC sees packets before the blocker does.
+
 ## Command-line options
 
 ```text
@@ -161,14 +212,32 @@ python anticheat.py --help
 --backend linux|windows     Select packet backend (auto-selected by OS if omitted)
 --monitor-only              Log detected candidates but allow them
 --block-anomalies all|none|TYPES  Select anomaly classes to drop (default all; TYPES is comma-separated)
+--max-drop-run N            Cap on new-data packets dropped in a row (default 0 = no limit)
+--replay FILE               Check a .pcap/.pcapng capture instead of live traffic
+--csv FILE                  With --replay: write every blocked or missed packet
+--local-ip IP               With --replay: gaming PC address, if not a private one
 --log-level debug|info|warning|error
 --queue-num 230             Linux NFQUEUE number
 --filter FILTER             Backend-specific filter override (Windows WinDivert filter)
 ```
 
+## Captures and privacy
+
+Do not commit captures or `--csv` output, or attach them to public issues: they contain other players' IP addresses. `.gitignore` excludes them and the automated tests fail if a capture is committed.
+
+## Tests
+
+```text
+python -m unittest discover -s tests -v
+```
+
+No driver, administrator rights or capture is needed; the tests generate their own traffic. The real-driver test runs only on Windows as Administrator with `ANTICHEAT_DRIVER_TEST=1`. GitHub runs everything on Ubuntu and Windows with Python 3.10 and 3.13.
+
 ## Limitations
 
-- Prototype; not yet validated against live eFootball sessions or every platform/driver version.
+- Prototype. On Windows, the automated tests confirm with the real driver that blocked packets never reach the receiving program, using made-up match traffic. The Linux backend is tested only with stand-ins for NFQUEUE and Scapy.
+- The first 100 or so packets of a P2P match are not checked.
+- Whether eFootball's anti-cheat objects to WinDivert is unknown.
 - Per-flow state is maintained in process memory.
 - A timing anomaly can have benign causes (network jitter, routing, congestion, game pauses).
 - Dropping the packet that completes a detected interval may not prevent the underlying network event.

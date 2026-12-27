@@ -1,12 +1,36 @@
 """Windows WinDivert backend; capture UDP first, then match eFootball signatures in user space."""
 import logging, time
-from anticheat import SlipClassifier
-from match_session import MatchSessionTracker
+from engine import GAME_RATE, Engine
 
 # Payload-index expressions in WinDivert filters can be brittle across driver/
-# package versions. Capture inbound UDP broadly and perform protocol matching
-# against packet.payload in Python instead.
-DEFAULT_FILTER = "inbound and udp"
+# package versions. Capture UDP broadly and perform protocol matching against
+# packet.payload in Python instead. Both directions are required: client-server
+# activation needs the OUTBOUND E660 pairing request before the inbound F088.
+DEFAULT_FILTER = "udp"
+
+# WINDIVERT_PRIORITY_HIGHEST: see packets before any other WinDivert program.
+# Order is undefined if another program also uses this value.
+PRIORITY = 30000
+STATUS_S = 1  # seconds between updates of the status line
+
+def _arrival_clock():
+    """Return a function giving a packet's arrival time in seconds.
+
+    The driver stamps packets with QueryPerformanceCounter on arrival. Reading a clock
+    here instead would add Python's own delays, and time.monotonic() can be as coarse as
+    ~15.6 ms on older Windows Pythons. Falls back to perf_counter without a timestamp.
+    """
+    try:
+        import ctypes
+        freq = ctypes.c_int64()
+        ctypes.windll.kernel32.QueryPerformanceFrequency(ctypes.byref(freq))
+        ticks = freq.value
+    except (ImportError, AttributeError, OSError):
+        ticks = 0
+    def arrival(packet):
+        stamp = getattr(packet, "timestamp", 0)
+        return stamp / ticks if ticks and stamp else time.perf_counter()
+    return arrival
 
 def run(args, classifier):
     try:
@@ -15,14 +39,18 @@ def run(args, classifier):
         raise SystemExit("Requires pydivert. Install with pip install pydivert") from e
 
     expression = args.filter or DEFAULT_FILTER
-    streams, sessions = {}, MatchSessionTracker()
-    captured = matched = processed = 0
-    logging.info("Starting WinDivert capture. Filter=%r", expression)
+    engine = Engine(args.block_types, args.max_drop_run)
+    arrival = _arrival_clock()
+    captured = processed = blocked = allowed = 0
+    last_status = None
+    def totals():
+        return f"UDP packets={captured}, game packets checked={processed}, anomalies blocked={blocked}, anomalies allowed={allowed}"
+    logging.info("Starting WinDivert capture. Filter=%r priority=%d", expression, PRIORITY)
     logging.info("Protocol signatures will be matched in Python; anomaly blocking=%s; monitor-only=%s",
                  sorted(args.block_types), args.monitor_only)
     try:
-        with pydivert.WinDivert(expression) as divert:
-            logging.info("WinDivert handle opened; waiting for inbound UDP packets.")
+        with pydivert.WinDivert(expression, priority=PRIORITY) as divert:
+            logging.info("WinDivert handle opened; waiting for UDP packets.")
             for packet in divert:
                 captured += 1
                 try:
@@ -31,35 +59,33 @@ def run(args, classifier):
                     payload = bytes(packet.payload)
                     flow = (packet.src_addr, packet.dst_addr, packet.src_port, packet.dst_port)
                     inbound = bool(packet.is_inbound)
-                    mode = sessions.observe(payload, inbound, flow, time.monotonic())
-                    if mode is not None:
-                        matched += 1
-                        logging.info("eFootball session data recognized: mode=%s flow=%s:%s -> %s:%s",
-                                     mode, packet.src_addr, packet.src_port, packet.dst_addr, packet.dst_port)
-                    elif inbound and payload[:2] in (b"\x00\x00", b"\xf1\x88", b"\xf0\x88", b"\xe6\x60", b"\x08\x0b", b"\x09\x0b"):
-                        matched += 1
-                        logging.debug("eFootball protocol signature seen: %s payload_len=%d flow=%s",
-                                      payload[:2].hex(), len(payload), flow)
-                    for expired in sessions.expire():
-                        streams.pop(expired, None)
-                    if mode is None:
+                    now = arrival(packet)
+                    if last_status is None: last_status = now
+                    elif now - last_status >= STATUS_S:
+                        last_status = now
+                        received, clean = engine.rate.current
+                        logging.info("Running%s: game packets/s received %d/%d clean %d/%d | %s", " (MONITOR ONLY, NOT BLOCKING)" if args.monitor_only else "",
+                                     received, GAME_RATE, clean, GAME_RATE, totals(), extra={"status": True})
+                    decision = engine.process(payload, inbound, flow, now)
+                    if decision.mode is None:
                         divert.send(packet); continue
-                    stream = streams.setdefault(flow, SlipClassifier())
-                    result = stream.inspect(payload, time.monotonic()) if mode == "p2p" else stream.inspect_client_server(payload, time.monotonic())
                     processed += 1
-                    if result and result.slip and result.anomaly_type in args.block_types:
-                        msg = "%s %s seq=%d seq_delta=%+d timing_delta=%+.1fms elapsed=%.1fms expected=%.1fms" % (mode, result.anomaly_type, result.sequence, result.sequence_delta, result.jump_ms, result.elapsed_ms, result.expected_ms)
-                        if args.monitor_only:
-                            logging.warning("DETECTED (MONITOR ONLY; packet allowed): %s", msg); divert.send(packet)
-                        else:
-                            logging.warning("BLOCKED %s PACKET: %s", msg)
-                        continue
-                    divert.send(packet)
+                    if not decision.flagged:
+                        divert.send(packet)
+                    elif args.monitor_only:
+                        allowed += 1
+                        logging.warning("DETECTED (MONITOR ONLY; packet allowed): %s", decision.describe()); divert.send(packet)
+                    elif decision.drop:
+                        blocked += 1
+                        logging.warning("BLOCKED %s PACKET: %s", decision.result.anomaly_type, decision.describe())
+                    else:
+                        allowed += 1
+                        logging.warning("ALLOWED (DROP LIMIT): %s", decision.describe()); divert.send(packet)
                 except Exception:
                     logging.exception("Packet processing error; reinjecting"); divert.send(packet)
-                if captured == 1 or captured % 10000 == 0:
-                    logging.info("Capture diagnostic: packets=%d protocol-signature/session=%d analyzed=%d",
-                                 captured, matched, processed)
     except Exception:
         logging.exception("WinDivert capture stopped due to error")
         raise
+    finally:
+        logging.info("", extra={"status": True})
+        logging.info("Totals: %s", totals())

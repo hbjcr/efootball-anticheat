@@ -1,0 +1,128 @@
+"""Runs the real Windows backend loop against a stub WinDivert driver.
+
+The classifier tests alone cannot catch a backend that never activates, or a
+broken log call, so these push packets through run() and check what is dropped.
+"""
+import sys, types, unittest
+from unittest import mock
+
+from anticheat import ANOMALY_TYPES
+from backends import windows_windivert
+
+ALL = set(ANOMALY_TYPES)
+PEER, LOCAL = "203.0.113.1", "10.0.0.30"
+
+priorities = []  # priority of each handle opened by the last run()
+
+def packet(t, payload, inbound=True):
+    src, dst = (PEER, LOCAL) if inbound else (LOCAL, PEER)
+    return types.SimpleNamespace(t=t, src_addr=src, dst_addr=dst, src_port=5735, dst_port=5735,
+                                 payload=payload, is_inbound=inbound, udp=True)
+
+def p2p(seq):
+    return b"\x00\x00" + seq.to_bytes(2, "big") + bytes(12)
+
+def cs(seq):
+    raw = (0xFFFF - seq) ^ 0x113F
+    return b"\xf1\x88" + bytes(7) + raw.to_bytes(2, "big") + bytes(13)
+
+def run(packets, monitor_only=False, block=ALL, max_drop_run=0):
+    sent, clock = [], [0.0]
+    priorities.clear()
+    class Divert:
+        def __init__(self, expression, priority=0):
+            self.inbound_only = "inbound" in expression
+            priorities.append(priority)
+        def __enter__(self): return self
+        def __exit__(self, *exc): return False
+        def __iter__(self):
+            for p in packets:
+                clock[0] = p.t
+                if self.inbound_only and not p.is_inbound: continue
+                yield p
+        def send(self, p): sent.append(p)
+    args = types.SimpleNamespace(filter=None, block_types=block, monitor_only=monitor_only,
+                                 max_drop_run=max_drop_run)
+    with mock.patch.dict(sys.modules, {"pydivert": types.SimpleNamespace(WinDivert=Divert)}), \
+         mock.patch("time.perf_counter", lambda: clock[0]):
+        windows_windivert.run(args, None)
+    return [p for p in packets if not any(p is s for s in sent)]
+
+class WindowsBackendTests(unittest.TestCase):
+    def stream(self, build, prefix=()):
+        """150 clean packets, then one arriving 100 ms late."""
+        out = list(prefix) + [packet(1 + i / 54, build(i)) for i in range(150)]
+        return out + [packet(1 + 149 / 54 + 0.1, build(150))]
+
+    def test_p2p_hold_is_dropped_and_logged(self):
+        packets = self.stream(p2p)
+        with self.assertLogs(level="WARNING") as logs:
+            dropped = run(packets)
+        self.assertEqual(len(dropped), 1)
+        self.assertIs(dropped[0], packets[-1])
+        self.assertIn("BLOCKED HOLD PACKET", logs.records[0].getMessage())
+
+    def test_client_server_activates_and_drops(self):
+        handshake = [packet(0.5, b"\xe6\x60" + bytes(20), inbound=False),
+                     packet(0.6, b"\xf0\x88" + bytes(20))]
+        packets = self.stream(cs, handshake)
+        dropped = run(packets)
+        self.assertEqual(len(dropped), 1)
+        self.assertIs(dropped[0], packets[-1])
+
+    def test_monitor_only_and_unselected_types_pass(self):
+        self.assertEqual(run(self.stream(p2p), monitor_only=True), [])
+        self.assertEqual(run(self.stream(p2p), block={"BURST"}), [])
+
+    def test_uses_the_driver_timestamp_not_processing_time(self):
+        packets = self.stream(p2p)[:-1]                      # an on-time stream...
+        for p in packets: p.timestamp = int(p.t * 10_000_000)
+        for p in packets[120:]: p.t += 0.2                   # ...that Python reads 200 ms late
+        def frequency(ref):
+            ref._obj.value = 10_000_000
+        k32 = types.SimpleNamespace(QueryPerformanceFrequency=frequency)
+        with mock.patch("ctypes.windll", types.SimpleNamespace(kernel32=k32), create=True):
+            self.assertEqual(run(packets), [])
+
+    def test_drop_limit_is_off_by_default_and_optional(self):
+        for hz in (13, 5, 1):
+            packets = self.stream(p2p)[:-1]
+            start = packets[-1].t
+            packets += [packet(start + (i + 1) / hz, p2p(150 + i)) for i in range(60)]
+            self.assertEqual(len(run(packets, max_drop_run=2)), 2, hz)
+            self.assertEqual(len(run(packets)), 60, hz)
+
+    def test_blocking_resumes_after_recovery(self):
+        times = [1 + i / 54 for i in range(150)]
+        for _ in range(5): times.append(times[-1] + .1)       # slow: 2 dropped, then pass
+        for _ in range(20): times.append(times[-1] + 1 / 54)  # normal again
+        times.append(times[-1] + .1)                          # a new hold
+        packets = [packet(t, p2p(i)) for i, t in enumerate(times)]
+        self.assertEqual(run(packets, max_drop_run=2), [packets[150], packets[151], packets[-1]])
+
+    def test_status_line_shows_game_packets_out_of_54(self):
+        packets = [packet(1 + i / 54, p2p(i)) for i in range(400)]
+        packets += [packet(p.t + .001, p.payload) for p in packets[27::54]]
+        with self.assertLogs(level="INFO") as logs: run(sorted(packets, key=lambda p: p.t))
+        self.assertTrue(any("game packets/s received 55/54 clean 54/54" in line for line in logs.output))
+        stalled = [packet(1 + i / 54, p2p(i)) for i in range(400)]
+        stalled += [packet(stalled[-1].t + 1.1 * i, b"other traffic", inbound=False) for i in (1, 2, 3)]
+        with self.assertLogs(level="INFO") as logs: run(stalled)
+        self.assertIn("game packets/s received 0/54 clean 0/54", [line for line in logs.output if "packets/s" in line][-1])
+
+    def test_totals_are_logged_on_exit(self):
+        with self.assertLogs(level="INFO") as logs: run(self.stream(p2p))
+        self.assertIn("Totals: UDP packets=151, game packets checked=52, anomalies blocked=1", logs.output[-1])
+
+    def test_opens_at_highest_windivert_priority(self):
+        run([])
+        self.assertEqual(priorities, [30000])
+
+    def test_slip_and_duplicate_can_be_selected(self):
+        packets = self.stream(p2p)
+        self.assertEqual(run(packets, block={"SLIP"}), [packets[-1]])
+        packets.insert(121, packet(packets[120].t + .001, p2p(120)))
+        self.assertEqual(run(packets, block={"DUPLICATE"}), [packets[121]])
+
+if __name__ == "__main__":
+    unittest.main()

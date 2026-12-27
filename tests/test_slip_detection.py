@@ -1,5 +1,5 @@
 import unittest
-from slip_blocker import SlipClassifier, SequenceUnwrapper, CS_SERVER_MASK, SLOT_MS, SLIP_MS, PAUSE_MS
+from anticheat import SlipClassifier, SequenceUnwrapper, CS_SERVER_MASK, SLOT_MS, SLIP_MS, PAUSE_MS
 
 def p2p(seq, length=16):
     data = bytearray(length)
@@ -61,7 +61,7 @@ class P2PClassifierTests(unittest.TestCase):
         c.inspect(p2p(10), 0.0)
         r = c.inspect(p2p(11), (PAUSE_MS + 1) / 1000)
         self.assertTrue(r.paused)
-        self.assertFalse(r.slip)
+        self.assertEqual((r.anomaly_type, r.types), ("HOLD", {"HOLD"}))
         self.assertFalse(c.inspect(p2p(12), (PAUSE_MS + 1) / 1000 + 1 / 54).slip)
 
     def test_short_and_wrong_signature_payloads_ignored(self):
@@ -138,6 +138,36 @@ class NamedAnomalyTests(unittest.TestCase):
         c.inspect(p2p(5), 0.060 + SLOT_MS / 1000)
         self.assertEqual(c.counts["HOLD"], 1)
         self.assertEqual(c.counts["BURST"], 1)
+
+class DropPolicyTests(unittest.TestCase):
+    def test_gap_after_loss_is_hold_and_idle_is_not(self):
+        r = self.feed((1, 0), (6, 5 / 54), (7, 6 / 54), (8, 4.0))
+        self.assertEqual([x.anomaly_type for x in r], [None, "HOLD", None, None])
+
+    def feed(self, *items):
+        c = SlipClassifier()
+        return [c.inspect(p2p(s), t) for s, t in items]
+
+    def test_hold_burst_and_stall_are_also_slip(self):
+        for items, kind in ((((1, 0), (2, .06)), "HOLD"), (((1, 0), (5, .0185)), "BURST"), (((1, 0), (1, .06)), "STALL")):
+            r = self.feed(*items)[-1]
+            self.assertEqual(r.anomaly_type, kind)
+            self.assertIn("SLIP", r.types)
+
+    def test_duplicates_immediate_and_after_newer_packets(self):
+        r = self.feed((1, 0), (1, .001), (2, .0185), (3, .037), (2, .038))
+        self.assertEqual([x.anomaly_type for x in r], [None, "DUPLICATE", None, None, "DUPLICATE"])
+
+    def test_late_packet_does_not_flag_the_next_good_one(self):
+        r = self.feed((10, 0), (11, 1 / 54), (5, 1.1 / 54), (12, 2 / 54))
+        self.assertEqual([x.anomaly_type for x in r], [None, None, "REORDER", None])
+
+    def test_restarted_counter_recovers(self):
+        for back in (1000, 100):
+            c = SlipClassifier()
+            for i in range(2000): c.inspect(p2p(i), i / 54)
+            r = [c.inspect(p2p(2000 - back + i), (2000 + i) / 54) for i in range(60)]
+            self.assertFalse(any(x.slip for x in r[12:]), back)
 
 if __name__ == "__main__":
     unittest.main()

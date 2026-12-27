@@ -7,11 +7,27 @@ on:
 
 jobs:
   unit-tests:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.10", "3.13"]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-      - name: Run classifier regression tests
+          python-version: ${{ matrix.python }}
+      - name: No match captures in the repository
+        shell: bash
+        run: '! git ls-files | grep -iE "\.(pcap|pcapng|cap)$"'
+      - name: Install pydivert
+        if: runner.os == 'Windows'
+        run: python -m pip install -r requirements.txt
+      - name: Let test packets through the Windows firewall
+        if: runner.os == 'Windows'
+        run: netsh advfirewall firewall add rule name=anticheat-test dir=in action=allow protocol=UDP
+      - name: Run tests
+        env:
+          ANTICHEAT_DRIVER_TEST: "1"
         run: python -m unittest discover -s tests -v

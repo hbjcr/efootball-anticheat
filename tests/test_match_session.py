@@ -29,8 +29,7 @@ class MatchSessionTests(unittest.TestCase):
         self.assertIsNone(self.s.observe(cs(b'\xf1\x88'), True, self.inflow, 1.0))
         self.assertIsNone(self.s.observe(cs(b'\xe6\x60'), False, self.out, 2.0))
         self.assertIsNone(self.s.observe(cs(b'\xf0\x88'), True, self.inflow, 2.1))
-        self.assertIsNone(self.s.observe(cs(b'\xf1\x88'), True, self.inflow, 2.2))
-        self.assertEqual(self.s.observe(cs(b'\xf1\x88'), True, self.inflow, 2.3), "client-server")
+        self.assertEqual(self.s.observe(cs(b'\xf1\x88'), True, self.inflow, 2.2), "client-server")
 
     def test_client_server_unpaired_reply_does_not_activate(self):
         self.s.observe(cs(b'\xf0\x88'), True, self.inflow, 3.0)
