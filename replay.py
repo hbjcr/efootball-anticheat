@@ -134,7 +134,7 @@ def raw_sequence(payload):
 class Flow:
     def __init__(self, mode, ms):
         self.mode, self.first, self.last = mode, ms, ms
-        self.packets = self.inspected = 0
+        self.packets = self.inspected = self.slips = 0
         self.blocked, self.missed, self.seconds = Counter(), Counter(), Counter()
         self.audit = Audit()
 
@@ -178,6 +178,7 @@ def analyze(packets, block_types, max_drop_run=0, local_ip=None):
         kinds, gap = f.audit.check(game[1], ms)
         if decision.drop:
             f.blocked[decision.result.anomaly_type] += 1
+            f.slips += "SLIP" in decision.result.types
             action, reason, names = "blocked", "", decision.result.types
         elif kinds or decision.flagged:
             reason = _why_passed(kinds, gap, decision, f.audit, f.inspected == 1)
@@ -203,7 +204,7 @@ def run_replay(args):
     for (src, _, sport, _), f in matches.items():
         print(f"\n{f.mode} from {ipaddress.ip_address(src)}:{sport}, {(f.last - f.first) / 1000:.0f} s, {f.packets} game packets")
         total = sum(f.blocked.values())
-        print(f"  Blocked: {total}" + (" (" + ", ".join(f"{k} {v}" for k, v in f.blocked.most_common()) + ")" if total else ""))
+        print(f"  Blocked: {total}" + (" (" + ", ".join(f"{k} {v}" for k, v in f.blocked.most_common()) + f"), of which SLIP: {f.slips}" if total else ""))
         bad = {k: v for k, v in f.missed.items() if k not in EXPECTED}
         leaks += sum(bad.values())
         print(f"  Anomalies that got past: {sum(bad.values())}")

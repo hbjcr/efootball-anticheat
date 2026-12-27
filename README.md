@@ -193,7 +193,7 @@ Runs a recorded match through the same decision code as the live blocker and rep
 
 It reads `.pcap` and `.pcapng` from `efootball-monitor --record`, Wireshark or tcpdump. The capture needs both directions and, for client-server matches, the start of the match.
 
-A separate audit then applies efootball-monitor's own per-packet rules (SLIP, HOLD, duplicate, reorder) and lists every anomaly that got past the blocker, with the reason. The last line is the result, and the exit code is 0 if nothing got past, 1 if something did and 2 if no match was found. `--csv` lists each packet with its number in the capture, so you can find it in Wireshark. `--block-anomalies` and `--max-drop-run` apply as in live use. Add `--local-ip` if the gaming PC has a public or VPN address in the capture.
+A separate audit then applies efootball-monitor's own per-packet rules (SLIP, HOLD, duplicate, reorder) and lists every anomaly that got past the blocker, with the reason. The last line is the result, and the exit code is 0 if nothing got past, 1 if something did and 2 if no match was found. Blocked packets are counted once, under their most specific type; `of which SLIP` says how many were also SLIPs. `--csv` lists each packet with its number in the capture, so you can find it in Wireshark. `--block-anomalies` and `--max-drop-run` apply as in live use. Add `--local-ip` if the gaming PC has a public or VPN address in the capture.
 
 A replay shows which packets the blocker would drop. It cannot show how the game would have reacted, and it does not prove what a live session dropped: a capture on the same PC sees packets before the blocker does.
 

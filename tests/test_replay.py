@@ -51,7 +51,7 @@ class ReplayTests(unittest.TestCase):
     def test_both_formats_block_every_anomaly(self):
         for write in (pcap, pcapng):
             code, text = self.report(write(match()))
-            self.assertIn("HOLD 1", text); self.assertIn("DUPLICATE 1", text); self.assertIn("REORDER 1", text)
+            self.assertIn("of which SLIP: 1", text); self.assertIn("HOLD 1", text); self.assertIn("DUPLICATE 1", text); self.assertIn("REORDER 1", text)
             self.assertEqual(code, 0, text)
 
     def test_clean_match_blocks_nothing(self):
