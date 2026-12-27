@@ -66,6 +66,7 @@ def run(args, classifier):
                         received, clean = engine.rate.current
                         logging.info("Running%s: game packets/s received %d/%d clean %d/%d outbound %d/s | %s", " (MONITOR ONLY, NOT BLOCKING)" if args.monitor_only else "",
                                      received, GAME_RATE, clean, GAME_RATE, engine.outbound_packets_per_second(now), totals(), extra={"status": True})
+                        logging.info("Outbound game packets/s: %d", engine.outbound_packets_per_second(now))
                     decision = engine.process(payload, inbound, flow, now)
                     if decision.rate_limited and not args.monitor_only:
                         blocked += 1
