@@ -40,7 +40,7 @@ def run(args, classifier):
             stream = streams.setdefault(flow, SlipClassifier())
             result = stream.inspect(payload, time.monotonic()) if mode == "p2p" else stream.inspect_client_server(payload, time.monotonic())
             if result and result.slip:
-                msg = "%s SLIP candidate seq=%d delta=%+.1fms elapsed=%.1fms expected=%.1fms" % (mode, result.sequence, result.jump_ms, result.elapsed_ms, result.expected_ms)
+                msg = "%s %s seq=%d seq_delta=%+d timing_delta=%+.1fms elapsed=%.1fms expected=%.1fms" % (mode, result.anomaly_type, result.sequence, result.sequence_delta, result.jump_ms, result.elapsed_ms, result.expected_ms)
                 if args.monitor_only:
                     logging.warning("DETECTED (MONITOR ONLY; packet allowed): %s", msg); packet.accept()
                 else:
