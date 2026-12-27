@@ -89,7 +89,6 @@ def run(args, classifier):
                         last_status_window = status_window
                         received, clean = engine.rate.current
                         outbound = engine.outbound_packets_per_second(now, completed=True)
-                        budget = engine.outbound_budget()
                         logging.info(
                             "%slim=%s | rx %d/%d cln %d/%d | tx %d/%d | chk %d blk %d psd %d rl %d",
                             "[MON] " if args.monitor_only else "",
@@ -99,7 +98,7 @@ def run(args, classifier):
                             clean,
                             GAME_RATE,
                             outbound,
-                            budget,
+                            GAME_RATE,
                             processed,
                             blocked,
                             allowed,
