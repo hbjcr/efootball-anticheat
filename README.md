@@ -10,9 +10,9 @@ The blocker recognizes eFootball protocol signatures described in the companion 
 
 ## Repository layout
 
-Run commands from the **root of this repository**, where `slip_blocker.py` and the `backends/` directory are both present:
+Run commands from the **root of this repository**, where `anticheat.py` and the `backends/` directory are both present:
 
-- `slip_blocker.py` — shared classifier and command-line entry point
+- `anticheat.py` — shared classifier and command-line entry point
 - `backends/windows_windivert.py` — Windows packet interception
 - `backends/linux_nfqueue.py` — Linux Netfilter NFQUEUE interception
 - `tests/` — classifier tests
@@ -54,7 +54,7 @@ py -m venv .venv
 Open **PowerShell as Administrator**, change to the repository root, then launch:
 
 ```powershell
-.\.venv\Scripts\python.exe slip_blocker.py --backend windows --log-level info
+.\.venv\Scripts\python.exe anticheat.py --backend windows --log-level info
 ```
 
 All classified anomaly types (HOLD, BURST, STALL, REORDER, TIMING) are blocked by default; use `--block-anomalies HOLD,BURST` to select a subset or `--block-anomalies none` to allow all. `--monitor-only` overrides blocking and allows every packet while logging candidates. The default WinDivert filter limits interception to inbound UDP packets with the P2P `00 00` or client-server `F1 88` signatures. These protocol signatures substantially reduce unrelated traffic but are not cryptographic proof of game ownership; another app could theoretically emit matching payloads. Use `--filter` to override it. Keep the console open while playing. Stop the blocker with **Ctrl+C** to stop interception and return to normal packet handling. If the game disconnects or networking becomes unstable, stop it immediately.
@@ -64,14 +64,14 @@ All classified anomaly types (HOLD, BURST, STALL, REORDER, TIMING) are blocked b
 Monitor-only is for troubleshooting; it does not drop detected candidates. Run from an Administrator terminal:
 
 ```powershell
-.\.venv\Scripts\python.exe slip_blocker.py --backend windows --monitor-only --log-level info
+.\.venv\Scripts\python.exe anticheat.py --backend windows --monitor-only --log-level info
 ```
 
 ### 6. Troubleshooting
 
 ### 6. Troubleshooting
 
-- `ModuleNotFoundError: No module named 'backends'`: run from the standalone repository root; ensure the `backends` folder is alongside `slip_blocker.py`.
+- `ModuleNotFoundError: No module named 'backends'`: run from the standalone repository root; ensure the `backends` folder is alongside `anticheat.py`.
 - `pydivert` import error: activate the virtual environment and reinstall with `python -m pip install -r requirements.txt`.
 - Driver/access errors: run the terminal as Administrator and check the WinDivert/pydivert install notes for your Python and Windows version.
 - No detections: the game may not be using the protocol/flow the prototype expects, or the client-server counter format may have changed. No detections does not prove the feature is working or that no anomalies exist.
@@ -119,7 +119,7 @@ Example interface names vary (e.g. `eth0`, `wan0`, `br0`); confirm them before a
 With the scoped NFQUEUE rule installed, start the listener as root from the repository directory:
 
 ```bash
-sudo .venv/bin/python slip_blocker.py --backend linux --queue-num 230 --log-level info
+sudo .venv/bin/python anticheat.py --backend linux --queue-num 230 --log-level info
 ```
 
 All classified anomaly types (HOLD, BURST, STALL, REORDER, TIMING) are blocked by default; use `--block-anomalies HOLD,BURST` to select a subset or `--block-anomalies none` to allow all. `--monitor-only` overrides blocking and allows every packet while logging candidates. Keep the listener running while the game is active. Stop it with **Ctrl+C**; because the rule uses `--queue-bypass`, traffic should continue normally when the listener is not running. Verify this behavior on your system before relying on it. Stop immediately if the game or network becomes unstable.
@@ -129,7 +129,7 @@ All classified anomaly types (HOLD, BURST, STALL, REORDER, TIMING) are blocked b
 Monitor-only is for troubleshooting; it allows detected candidates instead of dropping them:
 
 ```bash
-sudo .venv/bin/python slip_blocker.py --backend linux --queue-num 230 --monitor-only --log-level info
+sudo .venv/bin/python anticheat.py --backend linux --queue-num 230 --monitor-only --log-level info
 ```
 
 ### 6. Remove the firewall rule
@@ -157,7 +157,7 @@ Do not assume Ubuntu package commands work on Asuswrt-Merlin. Do not add queue r
 ## Command-line options
 
 ```text
-python slip_blocker.py --help
+python anticheat.py --help
 --backend linux|windows     Select packet backend (auto-selected by OS if omitted)
 --monitor-only              Log detected candidates but allow them
 --block-anomalies all|none|TYPES  Select anomaly classes to drop (default all; TYPES is comma-separated)
