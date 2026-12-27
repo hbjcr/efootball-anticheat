@@ -56,6 +56,11 @@ class Engine:
         self.rate = PacketRate()
         self.outbound_counts = {}
 
+    def outbound_packets_per_second(self, now: float) -> int:
+        """Count outbound packets on confirmed game flows in the current one-second bucket."""
+        bucket = int(now)
+        return sum(count for (flow, second), count in self.outbound_counts.items() if second == bucket)
+
     def process(self, payload: bytes, inbound: bool, flow, now: float) -> Decision:
         self.rate.tick(now)
         # Match the outbound direction to a confirmed inbound game-data flow.
