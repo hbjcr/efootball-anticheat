@@ -1,9 +1,11 @@
 name: Release
 
 # Compiles anticheat.py into a standalone native binary with Nuitka on each
-# platform and attaches the archives to the GitHub release. Runs when a v* tag
-# is pushed, when a release is published from the web UI (the tag created there
-# does not emit a push event), or on demand.
+# platform and attaches it to the GitHub release. Each platform publishes its
+# own binary independently, so the fast Windows build is not held back by the
+# slower Linux (scapy) compile, and one platform failing never blocks the other.
+# Runs when a v* tag is pushed, when a release is published from the web UI (the
+# tag created there does not emit a push event), or on demand.
 on:
   push:
     tags: ['v*', '[0-9]*']
@@ -37,15 +39,25 @@ jobs:
         with:
           python-version: '3.12'
 
-      # --- Linux: Nuitka needs gcc (present) + patchelf for --onefile; bundle
-      # the live-capture deps so the compiled binary can run the NFQUEUE backend.
+      # --- Linux: Nuitka needs gcc (present) + patchelf for --onefile; ccache
+      # caches the (large) scapy C compilation across releases. Bundle the
+      # live-capture deps so the compiled binary can run the NFQUEUE backend.
       - name: Install build deps (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y patchelf libnetfilter-queue-dev
+          sudo apt-get install -y patchelf libnetfilter-queue-dev ccache
           python -m pip install --upgrade pip
           pip install "nuitka[onefile]" scapy netfilterqueue
+      - name: ccache cache (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-linux-${{ hashFiles('requirements.txt') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-linux-${{ hashFiles('requirements.txt') }}-
+            ccache-linux-
       - name: Build (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -94,26 +106,12 @@ jobs:
           Compress-Archive -Path $dir -DestinationPath "$dir.zip"
           "ASSET=$dir.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.name }}
-          path: ${{ env.ASSET }}
-
-  release:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Publish binaries to the release
+      # Each platform publishes its own binary to the release as soon as it is
+      # built. The first job to run creates the release; later ones append to it.
+      - name: Publish binary to the release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          files: dist/*
+          files: ${{ env.ASSET }}
           fail_on_unmatched_files: true
           generate_release_notes: true
