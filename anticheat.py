@@ -17,10 +17,9 @@ ANOMALY_TYPES = ('SLIP', 'HOLD', 'BURST', 'STALL', 'REORDER', 'TIMING', 'DUPLICA
 REORDER_WINDOW = 256
 # This many consecutive +1 steps behind the newest sequence is also a restarted counter.
 RESTART_RUN = 10
-# Most packets carrying new data that may be dropped in a row. In lockstep, dropping them
-# stalls the game, which makes the next packet late too: without a limit the blocker would
-# drop everything and the match could never recover.
-MAX_DROP_RUN = 2
+# Optional cap on new-data packets dropped in a row; 0 = no limit. With no limit, a stream
+# slowed to ~13 packets/s or less is dropped entirely, which can freeze a lockstep match.
+MAX_DROP_RUN = 0
 
 @dataclass
 class SlipResult:
@@ -160,7 +159,7 @@ def build_parser():
     p.add_argument('--backend', choices=('linux','windows'))
     p.add_argument('--monitor-only', action='store_true')
     p.add_argument('--block-anomalies', default='all', help='Comma-separated anomaly types to drop: ' + ','.join(ANOMALY_TYPES) + '; default all. Use none to allow all.')
-    p.add_argument('--max-drop-run', type=int, default=MAX_DROP_RUN, help='New-data packets that may be dropped in a row before letting packets through; default %(default)s. 0 = no limit: a slowed stream is dropped entirely and the match can freeze.')
+    p.add_argument('--max-drop-run', type=int, default=MAX_DROP_RUN, help='Optional cap on new-data packets dropped in a row; after it, packets pass until one is on time. Default %(default)s = no limit.')
     p.add_argument('--log-level', choices=('debug','info','warning','error'), default='info')
     p.add_argument('--queue-num', type=int, default=230)
     p.add_argument('--filter', help='backend-specific packet filter override')
