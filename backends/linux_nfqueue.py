@@ -19,9 +19,12 @@ def run(args, classifier):
     except ImportError as e:
         raise SystemExit("Requires Scapy: pip install scapy") from e
 
-    engine = Engine(args.block_types, args.max_drop_run)
+    engine = Engine(args.block_types, args.max_drop_run, getattr(args, "limit_outbound", False))
     q = NetfilterQueue()
+    last_rate_limit_log_window = None
+
     def handle(packet):
+        nonlocal last_rate_limit_log_window
         try:
             raw = packet.get_payload()
             ip = IP(raw) if raw and raw[0] >> 4 == 4 else IPv6(raw)
@@ -32,10 +35,29 @@ def run(args, classifier):
             flow = (ip.src, ip.dst, int(udp.sport), int(udp.dport))
             inbound = not _is_local(ip.src)
             decision = engine.process(payload, inbound, flow, time.monotonic())
-            if decision.rate_limited and not args.monitor_only:
-                logging.warning("BLOCKED OUTBOUND RATE-LIMIT PACKET: clean inbound budget=%d PPS", engine.rate.current[1]); packet.drop(); return
-            if decision.rate_limited and args.monitor_only:
-                packet.accept(); return
+            if decision.rate_limited:
+                outbound = engine.outbound_packets_per_second(time.monotonic())
+                budget = engine.outbound_budget()
+                window = engine.rate.window(time.monotonic())
+                if args.monitor_only:
+                    if window != last_rate_limit_log_window:
+                        last_rate_limit_log_window = window
+                        logging.warning(
+                            "RATE LIMIT (MONITOR ONLY; packets allowed): outbound=%d budget=%d",
+                            outbound,
+                            budget,
+                        )
+                    packet.accept()
+                else:
+                    if window != last_rate_limit_log_window:
+                        last_rate_limit_log_window = window
+                        logging.warning(
+                            "BLOCKED OUTBOUND RATE-LIMIT PACKETS: outbound=%d budget=%d",
+                            outbound,
+                            budget,
+                        )
+                    packet.drop()
+                return
             if not decision.flagged:
                 packet.accept()
             elif args.monitor_only:
@@ -47,7 +69,13 @@ def run(args, classifier):
         except Exception:
             logging.exception("Packet processing error; accepting packet"); packet.accept()
 
-    logging.info("NFQUEUE %d; lifecycle gating enabled; blocking anomaly types=%s; monitor-only=%s", args.queue_num, sorted(args.block_types), args.monitor_only)
+    logging.info(
+        "NFQUEUE %d; lifecycle gating enabled; blocking anomaly types=%s; outbound limit=%s; monitor-only=%s",
+        args.queue_num,
+        sorted(args.block_types),
+        "ENABLED" if getattr(args, "limit_outbound", False) else "DISABLED",
+        args.monitor_only,
+    )
     q.bind(args.queue_num, handle)
     try: q.run()
     finally: q.unbind()

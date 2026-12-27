@@ -28,12 +28,14 @@ class PacketRate:
         self.bucket, self.current, self.sums = [0, 0], (0, 0), [0, 0]
         self.seconds = self.empty = 0
         self.has_completed = False
+        self.window_index = 0
 
     def tick(self, now):
         """Close every second that has ended. Call it for any packet, so a stalled match reads 0."""
         while self.start is not None and now - self.start >= 1.0:
             self.current = tuple(self.bucket)
             self.has_completed = True
+            self.window_index += 1
             self.sums = [a + b for a, b in zip(self.sums, self.bucket)]
             self.empty += 1                 # empty seconds count only if more packets follow
             if self.bucket[0]: self.seconds, self.empty = self.seconds + self.empty, 0
@@ -46,20 +48,35 @@ class PacketRate:
         self.bucket[0] += 1
         self.bucket[1] += clean
 
+    def window(self, now):
+        """Return the one-second bucket containing now, relative to this stream."""
+        return None if self.start is None else self.window_index
+
     def average(self):
         return tuple(s / self.seconds for s in self.sums) if self.seconds else (0.0, 0.0)
 
 class Engine:
-    def __init__(self, block_types, max_drop_run=0):
+    def __init__(self, block_types, max_drop_run=0, limit_outbound=False):
         self.block_types, self.max_drop_run = block_types, max_drop_run
+        self.limit_outbound = limit_outbound
         self.streams, self.sessions = {}, MatchSessionTracker()
         self.rate = PacketRate()
         self.outbound_counts = {}
 
-    def outbound_packets_per_second(self, now: float) -> int:
-        """Count outbound packets on confirmed game flows in the current one-second bucket."""
-        bucket = int(now)
+    def outbound_packets_per_second(self, now: float, completed: bool = False) -> int:
+        """Count outbound packets in a stream-aligned one-second bucket."""
+        bucket = self.rate.window(now)
+        if bucket is None:
+            return 0
+        if completed:
+            bucket -= 1
         return sum(count for (flow, second), count in self.outbound_counts.items() if second == bucket)
+
+    def outbound_budget(self) -> int:
+        """Return the clean inbound budget for the current outbound window."""
+        if not self.rate.has_completed:
+            return GAME_RATE
+        return min(self.rate.current[1], GAME_RATE)
 
     def process(self, payload: bytes, inbound: bool, flow, now: float) -> Decision:
         self.rate.tick(now)
@@ -68,18 +85,19 @@ class Engine:
             reverse = MatchSessionTracker.reverse(flow)
             active_mode = ("p2p" if reverse in self.sessions.p2p_active else
                            "client-server" if reverse in self.sessions.cs_active else None)
-            if active_mode and self.rate.has_completed:
-                budget = self.rate.current[1]  # clean packets in the most recently completed second
-                bucket = int(now)
+            if active_mode and self.rate.start is not None:
+                budget = self.outbound_budget()
+                bucket = self.rate.window(now)
                 key = (reverse, bucket)
                 sent = self.outbound_counts.get(key, 0)
                 self.outbound_counts = {k: v for k, v in self.outbound_counts.items() if k[1] >= bucket - 1}
                 self.outbound_counts[key] = sent + 1
-                return Decision(mode=active_mode, rate_limited=sent >= budget)
+                return Decision(mode=active_mode, rate_limited=self.limit_outbound and sent >= budget)
         mode = self.sessions.observe(payload, inbound, flow, now)
         for expired in self.sessions.expire(now):
             self.streams.pop(expired, None)
             if not self.streams: self.rate = PacketRate()
+            if not self.streams: self.outbound_counts.clear()
         if mode is None: return Decision()
         stream = self.streams.setdefault(flow, SlipClassifier())
         result = stream.inspect(payload, now) if mode == "p2p" else stream.inspect_client_server(payload, now)

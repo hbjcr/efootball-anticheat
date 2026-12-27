@@ -6,7 +6,6 @@ from engine import GAME_RATE, Engine
 
 DEFAULT_FILTER = "udp"
 PRIORITY = 30000
-STATUS_S = 1  # seconds between updates of the status line
 
 
 def _arrival_clock():
@@ -51,29 +50,30 @@ def run(args, classifier):
         raise SystemExit("Requires pydivert. Install with pip install pydivert") from e
 
     expression = args.filter or DEFAULT_FILTER
-    engine = Engine(args.block_types, args.max_drop_run)
+    engine = Engine(args.block_types, args.max_drop_run, getattr(args, "limit_outbound", False))
     arrival = _arrival_clock()
-    captured = processed = blocked = allowed = 0
-    last_status = None
+    processed = blocked = allowed = rate_limited = 0
+    last_status_window = None
+    last_rate_limit_log_window = None
 
     def totals():
         return (
-            f"UDP packets={captured}, "
             f"game packets checked={processed}, "
-            f"anomalies blocked={blocked}"
+            f"anomalies blocked={blocked}, "
+            f"outbound rate-limited={rate_limited}"
         )
 
     logging.info("Starting WinDivert capture. Filter=%r priority=%d", expression, PRIORITY)
     logging.info(
-        "Protocol signatures will be matched in Python; anomaly blocking=%s; monitor-only=%s",
+        "Protocol signatures will be matched in Python; anomaly blocking=%s; outbound limit=%s; monitor-only=%s",
         sorted(args.block_types),
+        "ENABLED" if getattr(args, "limit_outbound", False) else "DISABLED",
         args.monitor_only,
     )
     try:
         with pydivert.WinDivert(expression, priority=PRIORITY) as divert:
             logging.info("WinDivert handle opened; waiting for UDP packets.")
             for packet in divert:
-                captured += 1
                 try:
                     if packet.udp is None:
                         divert.send(packet)
@@ -82,22 +82,50 @@ def run(args, classifier):
                     flow = (packet.src_addr, packet.dst_addr, packet.src_port, packet.dst_port)
                     inbound = bool(packet.is_inbound)
                     now = arrival(packet)
-                    if last_status is None:
-                        last_status = now
-                    elif now - last_status >= STATUS_S:
-                        last_status = now
+                    decision = engine.process(payload, inbound, flow, now)
+                    status_window = engine.rate.window(now)
+                    if status_window is not None and status_window != last_status_window:
+                        last_status_window = status_window
                         received, clean = engine.rate.current
+                        outbound = engine.outbound_packets_per_second(now, completed=True)
+                        budget = engine.outbound_budget()
                         logging.info(
-                            "Running%s: game packets/s received %d/%d clean %d/%d | %s",
+                            "Running%s: outbound limit=%s | game packets/s received %d/%d clean %d/%d | outbound %d/%d | %s",
                             " (MONITOR ONLY, NOT BLOCKING)" if args.monitor_only else "",
+                            "ON" if getattr(args, "limit_outbound", False) else "OFF",
                             received,
                             GAME_RATE,
                             clean,
                             GAME_RATE,
+                            outbound,
+                            budget,
                             totals(),
                             extra={"status": True},
                         )
-                    decision = engine.process(payload, inbound, flow, now)
+                    if decision.rate_limited:
+                        outbound = engine.outbound_packets_per_second(now)
+                        budget = engine.outbound_budget()
+                        window = engine.rate.window(now)
+                        if args.monitor_only:
+                            allowed += 1
+                            if window != last_rate_limit_log_window:
+                                last_rate_limit_log_window = window
+                                logging.warning(
+                                    "RATE LIMIT (MONITOR ONLY; packets allowed): outbound=%d budget=%d",
+                                    outbound,
+                                    budget,
+                                )
+                            divert.send(packet)
+                        else:
+                            rate_limited += 1
+                            if window != last_rate_limit_log_window:
+                                last_rate_limit_log_window = window
+                                logging.warning(
+                                    "BLOCKED OUTBOUND RATE-LIMIT PACKETS: outbound=%d budget=%d",
+                                    outbound,
+                                    budget,
+                                )
+                        continue
                     if decision.mode is None:
                         divert.send(packet)
                         continue

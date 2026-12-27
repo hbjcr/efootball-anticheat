@@ -27,6 +27,10 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(args.block_types, {"SLIP", "HOLD", "BURST", "STALL", "REORDER", "TIMING", "DUPLICATE"})
         self.assertEqual(args.max_drop_run, 0)
         self.assertFalse(args.monitor_only)
+        self.assertFalse(args.limit_outbound)
+
+    def test_outbound_limit_is_opt_in(self):
+        self.assertTrue(self.main("--limit-outbound").limit_outbound)
 
     def test_type_selection(self):
         self.assertEqual(self.main("--block-anomalies", "hold, slip").block_types, {"HOLD", "SLIP"})
