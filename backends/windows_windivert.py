@@ -1,6 +1,6 @@
 """Windows WinDivert backend with protocol match-state gating."""
 import logging, time
-from slip_blocker import SlipClassifier
+from anticheat import SlipClassifier
 from match_session import MatchSessionTracker
 
 def run(args, classifier):
