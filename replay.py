@@ -7,7 +7,7 @@ ones the blocker let through, with the reason.
 import csv, ipaddress, struct
 from collections import Counter
 
-from engine import Engine, PacketRate
+from engine import GAME_RATE, Engine, PacketRate
 
 SLOT = 1000.0 / 54.0
 # efootball-monitor src/p2p_delay.rs: SLIP_MS, STALL_MS, BUNCH_MS, PAUSE_MS, RATE_LOW, RATE_NOMINAL
@@ -213,7 +213,8 @@ def run_replay(args):
         for reason, count in sorted(bad.items(), key=lambda x: -x[1]): print(f"    {count:6d}  {reason}")
         for reason in EXPECTED:
             if f.missed[reason]: print(f"  Passed by design: {f.missed[reason]}  {reason}")
-        print("  Packets per second, average: total %.1f, clean %.1f" % f.rate.average())
+        received, clean = f.rate.average()
+        print(f"  Game packets per second, average: received {received:.1f}/{GAME_RATE}, clean {clean:.1f}/{GAME_RATE}")
         whole = [f.seconds[s] for s in range(1, int((f.last - f.first) // 1000))]
         slow = [c for c in whole if RATE_LOW <= c < RATE_NOMINAL]
         if whole:

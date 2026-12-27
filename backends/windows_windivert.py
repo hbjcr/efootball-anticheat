@@ -1,6 +1,6 @@
 """Windows WinDivert backend; capture UDP first, then match eFootball signatures in user space."""
 import logging, time
-from engine import Engine
+from engine import GAME_RATE, Engine
 
 # Payload-index expressions in WinDivert filters can be brittle across driver/
 # package versions. Capture UDP broadly and perform protocol matching against
@@ -44,7 +44,7 @@ def run(args, classifier):
     captured = processed = blocked = allowed = 0
     last_status = None
     def totals():
-        return f"UDP packets={captured}, match packets checked={processed}, anomalies blocked={blocked}, anomalies allowed={allowed}"
+        return f"UDP packets={captured}, game packets checked={processed}, anomalies blocked={blocked}, anomalies allowed={allowed}"
     logging.info("Starting WinDivert capture. Filter=%r priority=%d", expression, PRIORITY)
     logging.info("Protocol signatures will be matched in Python; anomaly blocking=%s; monitor-only=%s",
                  sorted(args.block_types), args.monitor_only)
@@ -63,8 +63,9 @@ def run(args, classifier):
                     if last_status is None: last_status = now
                     elif now - last_status >= STATUS_S:
                         last_status = now
-                        logging.info("Running%s: packets/s total=%d clean=%d | %s", " (MONITOR ONLY, NOT BLOCKING)" if args.monitor_only else "",
-                                     *engine.rate.current, totals(), extra={"status": True})
+                        received, clean = engine.rate.current
+                        logging.info("Running%s: game packets/s received %d/%d clean %d/%d | %s", " (MONITOR ONLY, NOT BLOCKING)" if args.monitor_only else "",
+                                     received, GAME_RATE, clean, GAME_RATE, totals(), extra={"status": True})
                     decision = engine.process(payload, inbound, flow, now)
                     if decision.mode is None:
                         divert.send(packet); continue

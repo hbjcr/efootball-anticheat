@@ -90,11 +90,11 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("UNEXPLAINED", text)
 
-    def test_packets_per_second_counts_total_and_clean(self):
+    def test_game_packets_per_second_out_of_54(self):
         items = [(100 + i * S, i) for i in range(600)]
-        self.assertIn("total 54.0, clean 54.0", self.report(pcap(items))[1])
+        self.assertIn("received 54.0/54, clean 54.0/54", self.report(pcap(items))[1])
         extra = [(t + .001, seq) for t, seq in items[::54]]            # one duplicate a second
-        self.assertIn("total 55.0, clean 54.0", self.report(pcap(sorted(items + extra)))[1])
+        self.assertIn("received 55.0/54, clean 54.0/54", self.report(pcap(sorted(items + extra)))[1])
 
     def test_no_match_and_wrong_file(self):
         self.assertEqual(self.report(pcap(match()[:50]))[0], 2)

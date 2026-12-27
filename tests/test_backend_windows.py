@@ -100,19 +100,19 @@ class WindowsBackendTests(unittest.TestCase):
         packets = [packet(t, p2p(i)) for i, t in enumerate(times)]
         self.assertEqual(run(packets, max_drop_run=2), [packets[150], packets[151], packets[-1]])
 
-    def test_status_line_shows_packets_per_second(self):
+    def test_status_line_shows_game_packets_out_of_54(self):
         packets = [packet(1 + i / 54, p2p(i)) for i in range(400)]
         packets += [packet(p.t + .001, p.payload) for p in packets[27::54]]
         with self.assertLogs(level="INFO") as logs: run(sorted(packets, key=lambda p: p.t))
-        self.assertTrue(any("packets/s total=55 clean=54" in line for line in logs.output))
+        self.assertTrue(any("game packets/s received 55/54 clean 54/54" in line for line in logs.output))
         stalled = [packet(1 + i / 54, p2p(i)) for i in range(400)]
         stalled += [packet(stalled[-1].t + 1.1 * i, b"other traffic", inbound=False) for i in (1, 2, 3)]
         with self.assertLogs(level="INFO") as logs: run(stalled)
-        self.assertIn("packets/s total=0 clean=0", [line for line in logs.output if "packets/s" in line][-1])
+        self.assertIn("game packets/s received 0/54 clean 0/54", [line for line in logs.output if "packets/s" in line][-1])
 
     def test_totals_are_logged_on_exit(self):
         with self.assertLogs(level="INFO") as logs: run(self.stream(p2p))
-        self.assertIn("Totals: UDP packets=151, match packets checked=52, anomalies blocked=1", logs.output[-1])
+        self.assertIn("Totals: UDP packets=151, game packets checked=52, anomalies blocked=1", logs.output[-1])
 
     def test_opens_at_highest_windivert_priority(self):
         run([])

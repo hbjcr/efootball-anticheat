@@ -18,8 +18,10 @@ class Decision:
         return "%s %s seq=%d seq_delta=%+d timing_delta=%+.1fms elapsed=%.1fms expected=%.1fms" % (
             self.mode, kinds, r.sequence, r.sequence_delta, r.jump_ms, r.elapsed_ms, r.expected_ms)
 
+GAME_RATE = 54  # game packets each side sends per second
+
 class PacketRate:
-    """Match packets received per second: the total, and the clean ones (no anomaly of any type)."""
+    """Game packets received per second, and how many were clean (no anomaly of any type)."""
     def __init__(self):
         self.start = None
         self.bucket, self.current, self.sums = [0, 0], (0, 0), [0, 0]
