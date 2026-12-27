@@ -64,8 +64,8 @@ def run(args, classifier):
                     elif now - last_status >= STATUS_S:
                         last_status = now
                         received, clean = engine.rate.current
-                        logging.info("Running%s: game packets/s received %d/%d clean %d/%d | %s", " (MONITOR ONLY, NOT BLOCKING)" if args.monitor_only else "",
-                                     received, GAME_RATE, clean, GAME_RATE, totals(), extra={"status": True})
+                        logging.info("Running%s: game packets/s received %d/%d clean %d/%d outbound %d/s | %s", " (MONITOR ONLY, NOT BLOCKING)" if args.monitor_only else "",
+                                     received, GAME_RATE, clean, GAME_RATE, engine.outbound_packets_per_second(now), totals(), extra={"status": True})
                     decision = engine.process(payload, inbound, flow, now)
                     if decision.rate_limited and not args.monitor_only:
                         blocked += 1
