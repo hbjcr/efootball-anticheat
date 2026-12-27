@@ -49,7 +49,7 @@ class LinuxBackendTests(unittest.TestCase):
         packets = stream(p2p)
         with self.assertLogs(level="WARNING") as logs:
             self.assertEqual(run(packets), [150])
-        self.assertIn("BLOCKED HOLD PACKET", logs.records[0].getMessage())
+        self.assertIn("Blocked inbound HOLD anomaly", logs.records[0].getMessage())
 
     def test_client_server_activates_and_drops(self):
         handshake = [Packet(.5, b"\xe6\x60" + bytes(20), inbound=False), Packet(.6, b"\xf0\x88" + bytes(20))]

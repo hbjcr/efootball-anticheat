@@ -59,22 +59,28 @@ def run(args, classifier):
 
     def totals():
         return (
-            f"game packets checked={processed}, "
-            f"anomalies blocked={blocked}, "
-            f"flagged but passed={allowed}, "
-            f"outbound rate-limited={rate_limited}"
+            f"inbound game packets checked {processed}, "
+            f"anomalies blocked {blocked}, "
+            f"flagged but allowed through {allowed}, "
+            f"outbound packets trimmed by the limiter {rate_limited}"
         )
 
-    logging.info("Starting WinDivert capture. Filter=%r priority=%d", expression, PRIORITY)
+    logging.info("eFootball anti-cheat starting on WinDivert. Capture filter %r, driver priority %d.", expression, PRIORITY)
     logging.info(
-        "Protocol signatures will be matched in Python; anomaly blocking=%s; outbound limit=%s; monitor-only=%s",
-        sorted(args.block_types),
-        "ENABLED" if getattr(args, "limit_outbound", False) else "DISABLED",
-        args.monitor_only,
+        "Blocking these inbound anomaly types: %s | outbound limiter: %s | monitor-only mode (watch and report, drop nothing): %s",
+        ", ".join(sorted(args.block_types)),
+        "on" if getattr(args, "limit_outbound", False) else "off",
+        "on" if args.monitor_only else "off",
+    )
+    logging.info(
+        "Live status key: rx = inbound game packets per second, cln = clean inbound per second, "
+        "tx = outbound packets actually sent per second (each shown out of the 54 per second a match expects); "
+        "chk / blk / psd = inbound packets checked / blocked as anomalies / flagged but allowed through; "
+        "rl = outbound packets trimmed by the limiter; lim = outbound limiter on/off; [MON] = monitor-only."
     )
     try:
         with pydivert.WinDivert(expression, priority=PRIORITY) as divert:
-            logging.info("WinDivert handle opened; waiting for UDP packets.")
+            logging.info("Driver attached. Watching UDP traffic for eFootball matches.")
             for packet in divert:
                 try:
                     if packet.udp is None:
@@ -110,7 +116,6 @@ def run(args, classifier):
                             extra={"status": True},
                         )
                     if decision.rate_limited:
-                        outbound = engine.outbound_packets_per_second(now)
                         budget = engine.outbound_budget()
                         window = engine.rate.window(now)
                         if args.monitor_only:
@@ -118,8 +123,7 @@ def run(args, classifier):
                             if window != last_rate_limit_log_window:
                                 last_rate_limit_log_window = window
                                 logging.warning(
-                                    "RATE LIMIT (MONITOR ONLY; packets allowed): outbound=%d budget=%d",
-                                    outbound,
+                                    "Outbound limiter (monitor-only, nothing dropped): this second your send rate reached the inbound budget of %d packets/s, where it would begin trimming.",
                                     budget,
                                 )
                             divert.send(packet)
@@ -130,8 +134,7 @@ def run(args, classifier):
                             if window != last_rate_limit_log_window:
                                 last_rate_limit_log_window = window
                                 logging.warning(
-                                    "BLOCKED OUTBOUND RATE-LIMIT PACKETS: outbound=%d budget=%d",
-                                    outbound,
+                                    "Outbound limiter active: this second your send rate hit the inbound budget of %d packets/s, so extra outbound packets are being dropped (running total is 'rl' in the status line).",
                                     budget,
                                 )
                         continue
@@ -144,24 +147,24 @@ def run(args, classifier):
                     elif args.monitor_only:
                         allowed += 1
                         logging.warning(
-                            "DETECTED (MONITOR ONLY; packet allowed): %s",
+                            "Detected inbound anomaly (monitor-only, allowed through): %s",
                             decision.describe(),
                         )
                         divert.send(packet)
                     elif decision.drop:
                         blocked += 1
                         label = _block_label(getattr(decision.result, "anomaly_type", None))
-                        logging.warning("BLOCKED %s PACKET: %s", label, decision.describe())
+                        logging.warning("Blocked inbound %s anomaly: %s", label, decision.describe())
                     else:
                         allowed += 1
-                        logging.warning("ALLOWED (DROP LIMIT): %s", decision.describe())
+                        logging.warning("Allowed through (drop-limit reached — not dropping too many in a row): %s", decision.describe())
                         divert.send(packet)
                 except Exception:
-                    logging.exception("Packet processing error; reinjecting")
+                    logging.exception("Error while processing a packet; letting it through unchanged.")
                     divert.send(packet)
     except Exception:
-        logging.exception("WinDivert capture stopped due to error")
+        logging.exception("Packet capture stopped because of an error.")
         raise
     finally:
         logging.info("", extra={"status": True})
-        logging.info("Totals: %s", totals())
+        logging.info("Session totals — %s", totals())

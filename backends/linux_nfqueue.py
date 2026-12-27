@@ -36,15 +36,13 @@ def run(args, classifier):
             inbound = not _is_local(ip.src)
             decision = engine.process(payload, inbound, flow, time.monotonic())
             if decision.rate_limited:
-                outbound = engine.outbound_packets_per_second(time.monotonic())
                 budget = engine.outbound_budget()
                 window = engine.rate.window(time.monotonic())
                 if args.monitor_only:
                     if window != last_rate_limit_log_window:
                         last_rate_limit_log_window = window
                         logging.warning(
-                            "RATE LIMIT (MONITOR ONLY; packets allowed): outbound=%d budget=%d",
-                            outbound,
+                            "Outbound limiter (monitor-only, nothing dropped): this second your send rate reached the inbound budget of %d packets/s, where it would begin trimming.",
                             budget,
                         )
                     packet.accept()
@@ -52,8 +50,7 @@ def run(args, classifier):
                     if window != last_rate_limit_log_window:
                         last_rate_limit_log_window = window
                         logging.warning(
-                            "BLOCKED OUTBOUND RATE-LIMIT PACKETS: outbound=%d budget=%d",
-                            outbound,
+                            "Outbound limiter active: this second your send rate hit the inbound budget of %d packets/s, so extra outbound packets are being dropped.",
                             budget,
                         )
                     packet.drop()
@@ -61,20 +58,20 @@ def run(args, classifier):
             if not decision.flagged:
                 packet.accept()
             elif args.monitor_only:
-                logging.warning("DETECTED (MONITOR ONLY; packet allowed): %s", decision.describe()); packet.accept()
+                logging.warning("Detected inbound anomaly (monitor-only, allowed through): %s", decision.describe()); packet.accept()
             elif decision.drop:
-                logging.warning("BLOCKED %s PACKET: %s", decision.result.anomaly_type, decision.describe()); packet.drop()
+                logging.warning("Blocked inbound %s anomaly: %s", decision.result.anomaly_type, decision.describe()); packet.drop()
             else:
-                logging.warning("ALLOWED (DROP LIMIT): %s", decision.describe()); packet.accept()
+                logging.warning("Allowed through (drop-limit reached — not dropping too many in a row): %s", decision.describe()); packet.accept()
         except Exception:
-            logging.exception("Packet processing error; accepting packet"); packet.accept()
+            logging.exception("Error while processing a packet; letting it through unchanged."); packet.accept()
 
     logging.info(
-        "NFQUEUE %d; lifecycle gating enabled; blocking anomaly types=%s; outbound limit=%s; monitor-only=%s",
+        "eFootball anti-cheat starting on Linux NFQUEUE %d. Blocking these inbound anomaly types: %s | outbound limiter: %s | monitor-only mode (watch and report, drop nothing): %s",
         args.queue_num,
-        sorted(args.block_types),
-        "ENABLED" if getattr(args, "limit_outbound", False) else "DISABLED",
-        args.monitor_only,
+        ", ".join(sorted(args.block_types)),
+        "on" if getattr(args, "limit_outbound", False) else "off",
+        "on" if args.monitor_only else "off",
     )
     q.bind(args.queue_num, handle)
     try: q.run()

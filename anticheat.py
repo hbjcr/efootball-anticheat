@@ -97,7 +97,7 @@ class SlipClassifier:
         self.drop_run += 1
         if self.drop_run > max_run:
             self.passthrough = True
-            logging.warning("Stream is not recovering; letting packets through until one arrives on time.")
+            logging.warning("Inbound stream is behind and not catching up; passing packets through until the timing recovers.")
             return False
         return True
 
@@ -221,7 +221,7 @@ def start(args):
     if args.backend == 'linux': from backends.linux_nfqueue import run
     else: from backends.windows_windivert import run
     try: run(args, SlipClassifier())
-    except KeyboardInterrupt: logging.info('Stopping eFootball packet blocker.'); return 0
+    except KeyboardInterrupt: logging.info('Stopping the eFootball packet blocker.'); return 0
     return 0
 
 if __name__ == '__main__': raise SystemExit(main())
