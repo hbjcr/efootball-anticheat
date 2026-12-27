@@ -13,12 +13,12 @@ The blocker recognizes eFootball protocol signatures described in the companion 
 
 **Match activation:** P2P game-data packets are counted per UDP flow and SLIP inspection starts after 100 inbound `00 00` packets, matching the monitor's session threshold. Client-server detection requires an outbound `E660` relay pairing followed by the matching inbound `F088` reply; only subsequent inbound `F188` data on that relay flow is analyzed. A 3-second game-data idle timeout resets active flow state. Handshake/menu packets are passed through without SLIP logs or drops. This is a lightweight lifecycle gate, not a complete port of the monitor's matchmaking/keep-alive state machine.
 
-Both counters are unwrapped across 16-bit rollover. Expected timing is 54 packets/sec (about 18.52 ms per sequence step); an absolute timing deviation of at least 40 ms is flagged. Intervals over 250 ms are treated as pauses/re-anchors, not flags. The packet arriving at the end of the anomalous interval is the candidate; the tool cannot retroactively drop an earlier packet. Client-server counter offsets/masks are reverse-engineered and may become invalid after game updates.
+Both counters are unwrapped across 16-bit rollover. Expected timing is 54 packets/sec (about 18.52 ms per sequence step); an absolute timing deviation of at least 40 ms is flagged. A gap over 250 ms re-anchors the timing; the packet that ends it is a HOLD unless the gap is over 3 seconds, which is treated as an idle stream. The packet arriving at the end of the anomalous interval is the candidate; the tool cannot retroactively drop an earlier packet. Client-server counter offsets/masks are reverse-engineered and may become invalid after game updates.
 
 **Named anomaly classifications** (logged on each candidate). Timing is measured from the newest sequence seen on the stream:
 
 - **SLIP:** arrival time and sequence disagree by at least 40 ms in either direction. This is the monitor's SLIP rule and covers every HOLD, BURST and STALL, so a packet can be logged as `HOLD+SLIP`.
-- **HOLD:** a new sequence arrives at least 40 ms later than expected.
+- **HOLD:** a new sequence arrives at least 40 ms later than expected, or any packet follows an arrival gap over 70 ms (the monitor's HOLD rule), up to 3 seconds.
 - **BURST:** the sequence runs ahead of the clock by at least 40 ms. The normally numbered catch-up packets released right after a HOLD do not match; they are allowed.
 - **STALL:** the newest sequence repeats after more than one slot plus 40 ms (also a DUPLICATE).
 - **REORDER:** a sequence not seen before arrives after a newer one.

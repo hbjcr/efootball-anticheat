@@ -13,6 +13,25 @@ DEFAULT_FILTER = "udp"
 # Order is undefined if another program also uses this value.
 PRIORITY = 30000
 
+def _arrival_clock():
+    """Return a function giving a packet's arrival time in seconds.
+
+    The driver stamps packets with QueryPerformanceCounter on arrival. Reading a clock
+    here instead would add Python's own delays, and time.monotonic() can be as coarse as
+    ~15.6 ms on older Windows Pythons. Falls back to perf_counter without a timestamp.
+    """
+    try:
+        import ctypes
+        freq = ctypes.c_int64()
+        ctypes.windll.kernel32.QueryPerformanceFrequency(ctypes.byref(freq))
+        ticks = freq.value
+    except (ImportError, AttributeError, OSError):
+        ticks = 0
+    def arrival(packet):
+        stamp = getattr(packet, "timestamp", 0)
+        return stamp / ticks if ticks and stamp else time.perf_counter()
+    return arrival
+
 def run(args, classifier):
     try:
         import pydivert
@@ -21,6 +40,7 @@ def run(args, classifier):
 
     expression = args.filter or DEFAULT_FILTER
     streams, sessions = {}, MatchSessionTracker()
+    arrival = _arrival_clock()
     captured = matched = processed = 0
     logging.info("Starting WinDivert capture. Filter=%r priority=%d", expression, PRIORITY)
     logging.info("Protocol signatures will be matched in Python; anomaly blocking=%s; monitor-only=%s",
@@ -36,7 +56,8 @@ def run(args, classifier):
                     payload = bytes(packet.payload)
                     flow = (packet.src_addr, packet.dst_addr, packet.src_port, packet.dst_port)
                     inbound = bool(packet.is_inbound)
-                    mode = sessions.observe(payload, inbound, flow, time.monotonic())
+                    now = arrival(packet)
+                    mode = sessions.observe(payload, inbound, flow, now)
                     if mode is not None:
                         matched += 1
                         logging.debug("eFootball session data recognized: mode=%s flow=%s:%s -> %s:%s",
@@ -45,12 +66,12 @@ def run(args, classifier):
                         matched += 1
                         logging.debug("eFootball protocol signature seen: %s payload_len=%d flow=%s",
                                       payload[:2].hex(), len(payload), flow)
-                    for expired in sessions.expire():
+                    for expired in sessions.expire(now):
                         streams.pop(expired, None)
                     if mode is None:
                         divert.send(packet); continue
                     stream = streams.setdefault(flow, SlipClassifier())
-                    result = stream.inspect(payload, time.monotonic()) if mode == "p2p" else stream.inspect_client_server(payload, time.monotonic())
+                    result = stream.inspect(payload, now) if mode == "p2p" else stream.inspect_client_server(payload, now)
                     processed += 1
                     if result and result.slip and result.types & args.block_types:
                         msg = "%s %s seq=%d seq_delta=%+d timing_delta=%+.1fms elapsed=%.1fms expected=%.1fms" % (mode, "+".join([result.anomaly_type] + sorted(result.types - {result.anomaly_type})), result.sequence, result.sequence_delta, result.jump_ms, result.elapsed_ms, result.expected_ms)

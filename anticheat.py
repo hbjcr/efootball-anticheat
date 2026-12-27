@@ -7,7 +7,9 @@ from typing import Optional
 
 SLOT_MS = 1000.0 / 54.0
 SLIP_MS = 40.0
-PAUSE_MS = 250.0
+PAUSE_MS = 250.0   # past this the sequence-vs-clock comparison is re-anchored
+HOLD_GAP_MS = 70.0  # arrival gap that is a HOLD on its own (efootball-monitor's STALL_MS)
+IDLE_MS = 3000.0   # past this the stream was idle, not held
 CS_SERVER_MASK = 0x113F
 
 ANOMALY_TYPES = ('SLIP', 'HOLD', 'BURST', 'STALL', 'REORDER', 'TIMING', 'DUPLICATE')
@@ -67,6 +69,10 @@ class SlipClassifier:
         if len(self.seen) > 2 * REORDER_WINDOW:
             self.seen = {s for s in self.seen if s >= seq - REORDER_WINDOW}
 
+    def _tally(self, anomaly: str):
+        self.count += 1
+        self.counts[anomaly] = self.counts.get(anomaly, 0) + 1
+
     def _compare(self, seq16: int, timestamp: Optional[float], mode: str) -> SlipResult:
         seq = self.unwrap.push(seq16)
         now = time.monotonic() if timestamp is None else timestamp
@@ -75,7 +81,8 @@ class SlipClassifier:
             self.last_arrival, self.last_seq = now, seq
             return SlipResult(False, seq, 0.0, 0.0, 0.0, mode=mode)
         newest_ts, newest_seq = self.newest
-        paused = (now - self.last_arrival) * 1000.0 > PAUSE_MS
+        gap = (now - self.last_arrival) * 1000.0
+        paused = gap > PAUSE_MS
         delta = seq - newest_seq
         elapsed = max(0.0, (now - newest_ts) * 1000.0)
         expected = delta * SLOT_MS
@@ -85,7 +92,11 @@ class SlipClassifier:
         self.last_arrival, self.last_seq = now, seq
         if paused or restarted:
             self._anchor(now, seq, reset=True)
-            return SlipResult(False, seq, elapsed, expected, jump, paused, mode, None, delta)
+            # A long gap is still a HOLD, but too long for a meaningful SLIP figure.
+            held = paused and not restarted and gap <= IDLE_MS
+            if held: self._tally("HOLD")
+            return SlipResult(held, seq, elapsed, expected, jump, paused, mode, "HOLD" if held else None, delta,
+                              frozenset({"HOLD"}) if held else frozenset())
 
         slipped = abs(jump) >= SLIP_MS
         types = set()
@@ -98,14 +109,13 @@ class SlipClassifier:
         elif jump >= SLIP_MS: anomaly = "HOLD"
         elif jump <= -SLIP_MS: anomaly = "BURST"
         elif slipped: anomaly = "TIMING"
+        elif gap > HOLD_GAP_MS: anomaly = "HOLD"
         if anomaly: types.add(anomaly)
         if slipped: types.add("SLIP")
 
         if delta > 0: self._anchor(now, seq)
         else: self.seen.add(seq)
-        if anomaly:
-            self.count += 1
-            self.counts[anomaly] = self.counts.get(anomaly, 0) + 1
+        if anomaly: self._tally(anomaly)
         return SlipResult(anomaly is not None, seq, elapsed, expected, jump, False, mode, anomaly, delta, frozenset(types))
     def inspect(self, payload: bytes, timestamp: Optional[float] = None) -> Optional[SlipResult]:
         """P2P 0000 packets: 16-bit sequence at payload bytes 2-3."""

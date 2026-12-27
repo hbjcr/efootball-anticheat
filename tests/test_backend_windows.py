@@ -43,7 +43,7 @@ def run(packets, monitor_only=False, block=ALL):
         def send(self, p): sent.append(p)
     args = types.SimpleNamespace(filter=None, block_types=block, monitor_only=monitor_only)
     with mock.patch.dict(sys.modules, {"pydivert": types.SimpleNamespace(WinDivert=Divert)}), \
-         mock.patch("time.monotonic", lambda: clock[0]):
+         mock.patch("time.perf_counter", lambda: clock[0]):
         windows_windivert.run(args, None)
     return [p for p in packets if not any(p is s for s in sent)]
 
@@ -72,6 +72,16 @@ class WindowsBackendTests(unittest.TestCase):
     def test_monitor_only_and_unselected_types_pass(self):
         self.assertEqual(run(self.stream(p2p), monitor_only=True), [])
         self.assertEqual(run(self.stream(p2p), block={"BURST"}), [])
+
+    def test_uses_the_driver_timestamp_not_processing_time(self):
+        packets = self.stream(p2p)[:-1]                      # an on-time stream...
+        for p in packets: p.timestamp = int(p.t * 10_000_000)
+        for p in packets[120:]: p.t += 0.2                   # ...that Python reads 200 ms late
+        def frequency(ref):
+            ref._obj.value = 10_000_000
+        k32 = types.SimpleNamespace(QueryPerformanceFrequency=frequency)
+        with mock.patch("ctypes.windll", types.SimpleNamespace(kernel32=k32), create=True):
+            self.assertEqual(run(packets), [])
 
     def test_opens_at_highest_windivert_priority(self):
         run([])

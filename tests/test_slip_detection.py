@@ -61,7 +61,7 @@ class P2PClassifierTests(unittest.TestCase):
         c.inspect(p2p(10), 0.0)
         r = c.inspect(p2p(11), (PAUSE_MS + 1) / 1000)
         self.assertTrue(r.paused)
-        self.assertFalse(r.slip)
+        self.assertEqual((r.anomaly_type, r.types), ("HOLD", {"HOLD"}))
         self.assertFalse(c.inspect(p2p(12), (PAUSE_MS + 1) / 1000 + 1 / 54).slip)
 
     def test_short_and_wrong_signature_payloads_ignored(self):
@@ -140,6 +140,10 @@ class NamedAnomalyTests(unittest.TestCase):
         self.assertEqual(c.counts["BURST"], 1)
 
 class DropPolicyTests(unittest.TestCase):
+    def test_gap_after_loss_is_hold_and_idle_is_not(self):
+        r = self.feed((1, 0), (6, 5 / 54), (7, 6 / 54), (8, 4.0))
+        self.assertEqual([x.anomaly_type for x in r], [None, "HOLD", None, None])
+
     def feed(self, *items):
         c = SlipClassifier()
         return [c.inspect(p2p(s), t) for s, t in items]
