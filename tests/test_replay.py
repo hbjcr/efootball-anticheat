@@ -1,4 +1,4 @@
-import io, struct, tempfile, types, unittest
+import csv, io, os, struct, tempfile, types, unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
@@ -42,9 +42,10 @@ def match(bad=True):
 
 class ReplayTests(unittest.TestCase):
     def report(self, data, **kw):
-        with tempfile.NamedTemporaryFile(suffix=".pcap") as f, redirect_stdout(io.StringIO()) as out:
-            f.write(data); f.flush()
-            args = dict(replay=f.name, block_types=ALL, max_drop_run=0, local_ip=None, csv=None)
+        with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()) as out:
+            path = os.path.join(folder, "match.pcap")
+            with open(path, "wb") as f: f.write(data)
+            args = dict(replay=path, block_types=ALL, max_drop_run=0, local_ip=None, csv=None)
             code = replay.run_replay(types.SimpleNamespace(**{**args, **kw}))
         return code, out.getvalue()
 
@@ -63,6 +64,20 @@ class ReplayTests(unittest.TestCase):
         code, text = self.report(pcap(match()), block_types=ALL - {"DUPLICATE"})
         self.assertEqual(code, 1)
         self.assertIn("1  type not selected", text)
+
+    def test_anomaly_before_the_match_is_recognized_is_reported(self):
+        items = match(bad=False)
+        code, text = self.report(pcap(sorted(items + [(items[50][0] + .001, 50)])))
+        self.assertEqual(code, 1)
+        self.assertIn("1  blocker not active yet", text)
+
+    def test_csv_lists_each_packet(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "out.csv")
+            self.report(pcap(match()), csv=path)
+            with open(path, newline="") as f: rows = list(csv.DictReader(f))
+        self.assertEqual([r["anomaly"] for r in rows if r["action"] == "blocked"], ["HOLD+SLIP", "DUPLICATE", "REORDER"])
+        self.assertEqual({r["why_passed"] for r in rows if r["action"] == "passed"}, {"catch-up packet right after a hold"})
 
     def test_audit_catches_a_broken_classifier(self):
         real = SlipClassifier._compare
