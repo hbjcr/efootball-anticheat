@@ -101,5 +101,43 @@ class ClientServerClassifierTests(unittest.TestCase):
         self.assertIsNone(c.inspect_client_server(b'\x00\x00' + bytes(20), 0.0))
         self.assertIsNone(c.inspect_client_server(b'ordinary UDP data', 0.0))
 
+class NamedAnomalyTests(unittest.TestCase):
+    def test_hold_classification(self):
+        c = SlipClassifier()
+        c.inspect(p2p(10), 0.0)
+        r = c.inspect(p2p(11), 0.060)
+        self.assertTrue(r.slip)
+        self.assertEqual(r.anomaly_type, "HOLD")
+
+    def test_burst_classification(self):
+        c = SlipClassifier()
+        c.inspect(p2p(10), 0.0)
+        r = c.inspect(p2p(14), SLOT_MS / 1000)
+        self.assertTrue(r.slip)
+        self.assertEqual(r.anomaly_type, "BURST")
+
+    def test_stall_classification(self):
+        c = SlipClassifier()
+        c.inspect(p2p(10), 0.0)
+        r = c.inspect(p2p(10), 0.060)
+        self.assertTrue(r.slip)
+        self.assertEqual(r.anomaly_type, "STALL")
+
+    def test_reorder_classification(self):
+        c = SlipClassifier()
+        c.inspect(p2p(10), 0.0)
+        r = c.inspect(p2p(9), SLOT_MS / 1000)
+        self.assertTrue(r.slip)
+        self.assertEqual(r.anomaly_type, "REORDER")
+        self.assertEqual(r.sequence_delta, -1)
+
+    def test_anomaly_counts_by_type(self):
+        c = SlipClassifier()
+        c.inspect(p2p(0), 0.0)
+        c.inspect(p2p(1), 0.060)
+        c.inspect(p2p(5), 0.060 + SLOT_MS / 1000)
+        self.assertEqual(c.counts["HOLD"], 1)
+        self.assertEqual(c.counts["BURST"], 1)
+
 if __name__ == "__main__":
     unittest.main()
