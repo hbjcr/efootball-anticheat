@@ -79,10 +79,10 @@ class SlipClassifier:
         self.count += 1
         self.counts[anomaly] = self.counts.get(anomaly, 0) + 1
 
-    def should_drop(self, result: Optional[SlipResult], block_types) -> bool:
+    def should_drop(self, result: Optional[SlipResult], block_types, max_run: int = MAX_DROP_RUN) -> bool:
         """Decide on the packet just inspected. Call once per packet, in order.
 
-        After MAX_DROP_RUN drops in a row, packets pass until one arrives on time.
+        After max_run drops in a row, packets pass until one arrives on time (0 = no limit).
         Repeats of data already received are always safe to drop.
         """
         if result is None: return False
@@ -91,9 +91,10 @@ class SlipClassifier:
             return False
         if not result.types & block_types: return False
         if "DUPLICATE" in result.types: return True
+        if max_run == 0: return True
         if self.passthrough: return False
         self.drop_run += 1
-        if self.drop_run > MAX_DROP_RUN:
+        if self.drop_run > max_run:
             self.passthrough = True
             logging.warning("Stream is not recovering; letting packets through until one arrives on time.")
             return False
@@ -159,6 +160,7 @@ def build_parser():
     p.add_argument('--backend', choices=('linux','windows'))
     p.add_argument('--monitor-only', action='store_true')
     p.add_argument('--block-anomalies', default='all', help='Comma-separated anomaly types to drop: ' + ','.join(ANOMALY_TYPES) + '; default all. Use none to allow all.')
+    p.add_argument('--max-drop-run', type=int, default=MAX_DROP_RUN, help='New-data packets that may be dropped in a row before letting packets through; default %(default)s. 0 = no limit: a slowed stream is dropped entirely and the match can freeze.')
     p.add_argument('--log-level', choices=('debug','info','warning','error'), default='info')
     p.add_argument('--queue-num', type=int, default=230)
     p.add_argument('--filter', help='backend-specific packet filter override')
@@ -178,6 +180,7 @@ def main():
     finally: listener.stop()
 
 def start(args):
+    if args.max_drop_run < 0: raise SystemExit('--max-drop-run must be 0 or more')
     valid_types = set(ANOMALY_TYPES)
     requested = args.block_anomalies.strip().upper()
     if requested == 'ALL': args.block_types = valid_types

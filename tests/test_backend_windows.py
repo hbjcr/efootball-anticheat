@@ -26,7 +26,7 @@ def cs(seq):
     raw = (0xFFFF - seq) ^ 0x113F
     return b"\xf1\x88" + bytes(7) + raw.to_bytes(2, "big") + bytes(13)
 
-def run(packets, monitor_only=False, block=ALL):
+def run(packets, monitor_only=False, block=ALL, max_drop_run=2):
     sent, clock = [], [0.0]
     priorities.clear()
     class Divert:
@@ -41,7 +41,8 @@ def run(packets, monitor_only=False, block=ALL):
                 if self.inbound_only and not p.is_inbound: continue
                 yield p
         def send(self, p): sent.append(p)
-    args = types.SimpleNamespace(filter=None, block_types=block, monitor_only=monitor_only)
+    args = types.SimpleNamespace(filter=None, block_types=block, monitor_only=monitor_only,
+                                 max_drop_run=max_drop_run)
     with mock.patch.dict(sys.modules, {"pydivert": types.SimpleNamespace(WinDivert=Divert)}), \
          mock.patch("time.perf_counter", lambda: clock[0]):
         windows_windivert.run(args, None)
@@ -89,6 +90,7 @@ class WindowsBackendTests(unittest.TestCase):
             start = packets[-1].t
             packets += [packet(start + (i + 1) / hz, p2p(150 + i)) for i in range(60)]
             self.assertEqual(len(run(packets)), 2, hz)
+            self.assertEqual(len(run(packets, max_drop_run=0)), 60, hz)
 
     def test_blocking_resumes_after_recovery(self):
         times = [1 + i / 54 for i in range(150)]

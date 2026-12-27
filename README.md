@@ -27,7 +27,7 @@ Both counters are unwrapped across 16-bit rollover. Expected timing is 54 packet
 
 A sequence more than 256 behind the newest, or 10 consecutive steps counting up from behind it, is treated as a restarted counter: the classifier re-anchors instead of dropping the whole stream.
 
-**Drop limit:** at most 2 packets carrying new data are dropped in a row. After that, packets pass until one arrives on time. Without this, a stream that slows down would have every packet classed as late and dropped, and the match could not recover. Duplicates are always dropped.
+**Drop limit:** at most 2 packets carrying new data are dropped in a row. After that, packets pass until one arrives on time. Without this, a stream that slows down would have every packet classed as late and dropped, and the match could not recover. Duplicates are always dropped. `--max-drop-run N` changes the limit; `--max-drop-run 0` removes it, at the risk of freezing the match.
 
 REORDER also happens on ordinary connections, mainly in client-server matches (151 of 22,678 packets in the monitor's real capture). To leave it out: `--block-anomalies SLIP,HOLD,BURST,STALL,TIMING,DUPLICATE`.
 
@@ -188,6 +188,7 @@ python anticheat.py --help
 --backend linux|windows     Select packet backend (auto-selected by OS if omitted)
 --monitor-only              Log detected candidates but allow them
 --block-anomalies all|none|TYPES  Select anomaly classes to drop (default all; TYPES is comma-separated)
+--max-drop-run 2            New-data packets dropped in a row before letting packets through (0 = no limit)
 --log-level debug|info|warning|error
 --queue-num 230             Linux NFQUEUE number
 --filter FILTER             Backend-specific filter override (Windows WinDivert filter)

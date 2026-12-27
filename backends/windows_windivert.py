@@ -42,7 +42,7 @@ def run(args, classifier):
     expression = args.filter or DEFAULT_FILTER
     streams, sessions = {}, MatchSessionTracker()
     arrival = _arrival_clock()
-    captured = processed = blocked = 0
+    captured = processed = blocked = allowed = 0
     last_status = None
     logging.info("Starting WinDivert capture. Filter=%r priority=%d", expression, PRIORITY)
     logging.info("Protocol signatures will be matched in Python; anomaly blocking=%s; monitor-only=%s",
@@ -62,7 +62,8 @@ def run(args, classifier):
                     if last_status is None: last_status = now
                     elif now - last_status >= STATUS_S:
                         last_status = now
-                        logging.info("Running: UDP packets=%d, match packets checked=%d, blocked=%d", captured, processed, blocked)
+                        logging.info("Running%s: UDP packets=%d, match packets checked=%d, anomalies blocked=%d, anomalies allowed=%d",
+                                     " (MONITOR ONLY, NOT BLOCKING)" if args.monitor_only else "", captured, processed, blocked, allowed)
                     mode = sessions.observe(payload, inbound, flow, now)
                     if mode is not None:
                         logging.debug("eFootball session data recognized: mode=%s flow=%s:%s -> %s:%s",
@@ -80,11 +81,14 @@ def run(args, classifier):
                     if result and result.slip and result.types & args.block_types:
                         msg = "%s %s seq=%d seq_delta=%+d timing_delta=%+.1fms elapsed=%.1fms expected=%.1fms" % (mode, "+".join([result.anomaly_type] + sorted(result.types - {result.anomaly_type})), result.sequence, result.sequence_delta, result.jump_ms, result.elapsed_ms, result.expected_ms)
                         if args.monitor_only:
+                            allowed += 1
                             logging.warning("DETECTED (MONITOR ONLY; packet allowed): %s", msg); divert.send(packet)
-                        elif stream.should_drop(result, args.block_types):
+                        elif stream.should_drop(result, args.block_types, args.max_drop_run):
                             blocked += 1
                             logging.warning("BLOCKED %s PACKET: %s", result.anomaly_type, msg)
-                        else: divert.send(packet)
+                        else:
+                            allowed += 1
+                            logging.warning("ALLOWED (DROP LIMIT): %s", msg); divert.send(packet)
                         continue
                     stream.should_drop(result, args.block_types)
                     divert.send(packet)
