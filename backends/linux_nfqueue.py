@@ -32,6 +32,10 @@ def run(args, classifier):
             flow = (ip.src, ip.dst, int(udp.sport), int(udp.dport))
             inbound = not _is_local(ip.src)
             decision = engine.process(payload, inbound, flow, time.monotonic())
+            if decision.rate_limited and not args.monitor_only:
+                logging.warning("BLOCKED OUTBOUND RATE-LIMIT PACKET: clean inbound budget=%d PPS", engine.rate.current[1]); packet.drop(); return
+            if decision.rate_limited and args.monitor_only:
+                packet.accept(); return
             if not decision.flagged:
                 packet.accept()
             elif args.monitor_only:
