@@ -1,7 +1,12 @@
-"""Windows WinDivert backend with protocol match-state gating."""
+"""Windows WinDivert backend; capture UDP first, then match eFootball signatures in user space."""
 import logging, time
 from anticheat import SlipClassifier
 from match_session import MatchSessionTracker
+
+# Payload-index expressions in WinDivert filters can be brittle across driver/
+# package versions. Capture inbound UDP broadly and perform protocol matching
+# against packet.payload in Python instead.
+DEFAULT_FILTER = "inbound and udp"
 
 def run(args, classifier):
     try:
@@ -9,31 +14,52 @@ def run(args, classifier):
     except ImportError as e:
         raise SystemExit("Requires pydivert. Install with pip install pydivert") from e
 
-    sigs = "(udp.Payload[0] == 0 and udp.Payload[1] == 0) or (udp.Payload[0] == 241 and udp.Payload[1] == 136) or (udp.Payload[0] == 230 and udp.Payload[1] == 96) or (udp.Payload[0] == 240 and udp.Payload[1] == 136) or (udp.Payload[0] == 8 and udp.Payload[1] == 11) or (udp.Payload[0] == 9 and udp.Payload[1] == 11)"
-    expression = args.filter or f"udp and udp.PayloadLength >= 2 and ({sigs})"
+    expression = args.filter or DEFAULT_FILTER
     streams, sessions = {}, MatchSessionTracker()
-    logging.info("WinDivert filter: %s; blocking anomaly types=%s; monitor-only=%s", expression, sorted(args.block_types), args.monitor_only)
-    with pydivert.WinDivert(expression) as divert:
-        for packet in divert:
-            try:
-                if packet.udp is None:
-                    divert.send(packet); continue
-                payload = bytes(packet.payload)
-                flow = (packet.src_addr, packet.dst_addr, packet.src_port, packet.dst_port)
-                mode = sessions.observe(payload, bool(packet.is_inbound), flow, time.monotonic())
-                for expired in sessions.expire():
-                    streams.pop(expired, None)
-                if mode is None:
-                    divert.send(packet); continue
-                stream = streams.setdefault(flow, SlipClassifier())
-                result = stream.inspect(payload, time.monotonic()) if mode == "p2p" else stream.inspect_client_server(payload, time.monotonic())
-                if result and result.slip and result.anomaly_type in args.block_types:
-                    msg = "%s %s seq=%d seq_delta=%+d timing_delta=%+.1fms elapsed=%.1fms expected=%.1fms" % (mode, result.anomaly_type, result.sequence, result.sequence_delta, result.jump_ms, result.elapsed_ms, result.expected_ms)
-                    if args.monitor_only:
-                        logging.warning("DETECTED (MONITOR ONLY; packet allowed): %s", msg); divert.send(packet)
-                    else:
-                        logging.warning("BLOCKED %s PACKET: %s", msg)
-                    continue
-                divert.send(packet)
-            except Exception:
-                logging.exception("Packet processing error; reinjecting"); divert.send(packet)
+    captured = matched = processed = 0
+    logging.info("Starting WinDivert capture. Filter=%r", expression)
+    logging.info("Protocol signatures will be matched in Python; anomaly blocking=%s; monitor-only=%s",
+                 sorted(args.block_types), args.monitor_only)
+    try:
+        with pydivert.WinDivert(expression) as divert:
+            logging.info("WinDivert handle opened; waiting for inbound UDP packets.")
+            for packet in divert:
+                captured += 1
+                try:
+                    if packet.udp is None:
+                        divert.send(packet); continue
+                    payload = bytes(packet.payload)
+                    flow = (packet.src_addr, packet.dst_addr, packet.src_port, packet.dst_port)
+                    inbound = bool(packet.is_inbound)
+                    mode = sessions.observe(payload, inbound, flow, time.monotonic())
+                    if mode is not None:
+                        matched += 1
+                        logging.info("eFootball session data recognized: mode=%s flow=%s:%s -> %s:%s",
+                                     mode, packet.src_addr, packet.src_port, packet.dst_addr, packet.dst_port)
+                    elif inbound and payload[:2] in (b"\\x00\\x00", b"\\xf1\\x88", b"\\xf0\\x88", b"\\xe6\\x60", b"\\x08\\x0b", b"\\x09\\x0b"):
+                        matched += 1
+                        logging.debug("eFootball protocol signature seen: %s payload_len=%d flow=%s",
+                                      payload[:2].hex(), len(payload), flow)
+                    for expired in sessions.expire():
+                        streams.pop(expired, None)
+                    if mode is None:
+                        divert.send(packet); continue
+                    stream = streams.setdefault(flow, SlipClassifier())
+                    result = stream.inspect(payload, time.monotonic()) if mode == "p2p" else stream.inspect_client_server(payload, time.monotonic())
+                    processed += 1
+                    if result and result.slip and result.anomaly_type in args.block_types:
+                        msg = "%s %s seq=%d seq_delta=%+d timing_delta=%+.1fms elapsed=%.1fms expected=%.1fms" % (mode, result.anomaly_type, result.sequence, result.sequence_delta, result.jump_ms, result.elapsed_ms, result.expected_ms)
+                        if args.monitor_only:
+                            logging.warning("DETECTED (MONITOR ONLY; packet allowed): %s", msg); divert.send(packet)
+                        else:
+                            logging.warning("BLOCKED %s PACKET: %s", msg)
+                        continue
+                    divert.send(packet)
+                except Exception:
+                    logging.exception("Packet processing error; reinjecting"); divert.send(packet)
+                if captured == 1 or captured % 10000 == 0:
+                    logging.info("Capture diagnostic: packets=%d protocol-signature/session=%d analyzed=%d",
+                                 captured, matched, processed)
+    except Exception:
+        logging.exception("WinDivert capture stopped due to error")
+        raise
