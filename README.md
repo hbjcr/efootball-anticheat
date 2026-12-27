@@ -235,7 +235,7 @@ No driver, administrator rights or capture is needed; the tests generate their o
 
 ## Limitations
 
-- Prototype. The automated tests cover the Windows driver on loopback traffic only, and the Linux backend only with stand-ins for NFQUEUE and Scapy.
+- Prototype. On Windows, the automated tests confirm with the real driver that blocked packets never reach the receiving program, using made-up match traffic. The Linux backend is tested only with stand-ins for NFQUEUE and Scapy.
 - The first 100 or so packets of a P2P match are not checked.
 - Whether eFootball's anti-cheat objects to WinDivert is unknown.
 - Per-flow state is maintained in process memory.
