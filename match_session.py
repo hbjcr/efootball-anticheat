@@ -52,10 +52,14 @@ class MatchSessionTracker:
         expired = []
         for flow, last in list(self.last_game.items()):
             if now - last > 3:
+                was_active = flow in self.p2p_active or flow in self.cs_active
                 self.p2p_active.discard(flow)
                 self.cs_active.discard(flow)
                 self.p2p_counts.pop(flow, None)
                 self.last_game.pop(flow, None)
                 expired.append(flow)
-                logging.debug("Match data idle for 3s; session state reset.")
+                if was_active:
+                    logging.info("Active match-data flow idle for 3s; session state reset.")
+                else:
+                    logging.debug("Unconfirmed game-data flow idle for 3s; temporary state cleared.")
         return expired
