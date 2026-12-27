@@ -1,7 +1,6 @@
 """Windows WinDivert backend; capture UDP first, then match eFootball signatures in user space."""
 import logging, time
-from anticheat import SlipClassifier
-from match_session import MatchSessionTracker
+from engine import Engine
 
 # Payload-index expressions in WinDivert filters can be brittle across driver/
 # package versions. Capture UDP broadly and perform protocol matching against
@@ -40,7 +39,7 @@ def run(args, classifier):
         raise SystemExit("Requires pydivert. Install with pip install pydivert") from e
 
     expression = args.filter or DEFAULT_FILTER
-    streams, sessions = {}, MatchSessionTracker()
+    engine = Engine(args.block_types, args.max_drop_run)
     arrival = _arrival_clock()
     captured = processed = blocked = allowed = 0
     last_status = None
@@ -64,34 +63,21 @@ def run(args, classifier):
                         last_status = now
                         logging.info("Running%s: UDP packets=%d, match packets checked=%d, anomalies blocked=%d, anomalies allowed=%d",
                                      " (MONITOR ONLY, NOT BLOCKING)" if args.monitor_only else "", captured, processed, blocked, allowed)
-                    mode = sessions.observe(payload, inbound, flow, now)
-                    if mode is not None:
-                        logging.debug("eFootball session data recognized: mode=%s flow=%s:%s -> %s:%s",
-                                      mode, packet.src_addr, packet.src_port, packet.dst_addr, packet.dst_port)
-                    elif inbound and payload[:2] in (b"\x00\x00", b"\xf1\x88", b"\xf0\x88", b"\xe6\x60", b"\x08\x0b", b"\x09\x0b"):
-                        logging.debug("eFootball protocol signature seen: %s payload_len=%d flow=%s",
-                                      payload[:2].hex(), len(payload), flow)
-                    for expired in sessions.expire(now):
-                        streams.pop(expired, None)
-                    if mode is None:
+                    decision = engine.process(payload, inbound, flow, now)
+                    if decision.mode is None:
                         divert.send(packet); continue
-                    stream = streams.setdefault(flow, SlipClassifier())
-                    result = stream.inspect(payload, now) if mode == "p2p" else stream.inspect_client_server(payload, now)
                     processed += 1
-                    if result and result.slip and result.types & args.block_types:
-                        msg = "%s %s seq=%d seq_delta=%+d timing_delta=%+.1fms elapsed=%.1fms expected=%.1fms" % (mode, "+".join([result.anomaly_type] + sorted(result.types - {result.anomaly_type})), result.sequence, result.sequence_delta, result.jump_ms, result.elapsed_ms, result.expected_ms)
-                        if args.monitor_only:
-                            allowed += 1
-                            logging.warning("DETECTED (MONITOR ONLY; packet allowed): %s", msg); divert.send(packet)
-                        elif stream.should_drop(result, args.block_types, args.max_drop_run):
-                            blocked += 1
-                            logging.warning("BLOCKED %s PACKET: %s", result.anomaly_type, msg)
-                        else:
-                            allowed += 1
-                            logging.warning("ALLOWED (DROP LIMIT): %s", msg); divert.send(packet)
-                        continue
-                    stream.should_drop(result, args.block_types)
-                    divert.send(packet)
+                    if not decision.flagged:
+                        divert.send(packet)
+                    elif args.monitor_only:
+                        allowed += 1
+                        logging.warning("DETECTED (MONITOR ONLY; packet allowed): %s", decision.describe()); divert.send(packet)
+                    elif decision.drop:
+                        blocked += 1
+                        logging.warning("BLOCKED %s PACKET: %s", decision.result.anomaly_type, decision.describe())
+                    else:
+                        allowed += 1
+                        logging.warning("ALLOWED (DROP LIMIT): %s", decision.describe()); divert.send(packet)
                 except Exception:
                     logging.exception("Packet processing error; reinjecting"); divert.send(packet)
     except Exception:

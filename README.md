@@ -40,7 +40,9 @@ Run commands from the **root of this repository**, where `anticheat.py` and the 
 - `anticheat.py` — shared classifier and command-line entry point
 - `backends/windows_windivert.py` — Windows packet interception
 - `backends/linux_nfqueue.py` — Linux Netfilter NFQUEUE interception
-- `tests/` — classifier tests
+- `engine.py` — per-packet decision, shared by live blocking and `--replay`
+- `replay.py` — capture reader, audit and report for `--replay`
+- `tests/` — tests
 
 If Python says `ModuleNotFoundError: No module named 'backends'`, you are likely running the script from the old `efootball-monitor` checkout or copied only the main script. Clone/open this repository instead; do not copy this file into the Rust monitor folder.
 
@@ -181,6 +183,20 @@ The Linux backend is intended to run on Linux, but **ASUSwrt-Merlin compatibilit
 
 Do not assume Ubuntu package commands work on Asuswrt-Merlin. Do not add queue rules until the backend starts successfully and you have confirmed the exact game host, interfaces, and UDP ports. Router firewall rules may be recreated on reboot; this README does not install persistent rules or provide a firmware-specific startup script.
 
+## Check a capture (`--replay`)
+
+Runs a recorded match through the same decision code as the live blocker and reports what gets blocked. It works on any OS, with no driver and no administrator rights:
+
+```powershell
+.\.venv\Scripts\python.exe anticheat.py --replay session.pcap --csv results.csv
+```
+
+It reads `.pcap` and `.pcapng` from `efootball-monitor --record`, Wireshark or tcpdump. The capture needs both directions and, for client-server matches, the start of the match.
+
+A separate audit then applies efootball-monitor's own per-packet rules (SLIP, HOLD, duplicate, reorder) and lists every anomaly that got past the blocker, with the reason. The last line is the result, and the exit code is 0 if nothing got past, 1 if something did and 2 if no match was found. `--csv` lists each packet with its number in the capture, so you can find it in Wireshark. `--block-anomalies` and `--max-drop-run` apply as in live use. Add `--local-ip` if the gaming PC has a public or VPN address in the capture.
+
+A replay shows which packets the blocker would drop. It cannot show how the game would have reacted, and it does not prove what a live session dropped: a capture on the same PC sees packets before the blocker does.
+
 ## Command-line options
 
 ```text
@@ -189,6 +205,9 @@ python anticheat.py --help
 --monitor-only              Log detected candidates but allow them
 --block-anomalies all|none|TYPES  Select anomaly classes to drop (default all; TYPES is comma-separated)
 --max-drop-run N            Cap on new-data packets dropped in a row (default 0 = no limit)
+--replay FILE               Check a .pcap/.pcapng capture instead of live traffic
+--csv FILE                  With --replay: write every blocked or missed packet
+--local-ip IP               With --replay: gaming PC address, if not a private one
 --log-level debug|info|warning|error
 --queue-num 230             Linux NFQUEUE number
 --filter FILTER             Backend-specific filter override (Windows WinDivert filter)

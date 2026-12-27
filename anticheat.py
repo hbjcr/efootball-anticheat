@@ -163,6 +163,9 @@ def build_parser():
     p.add_argument('--log-level', choices=('debug','info','warning','error'), default='info')
     p.add_argument('--queue-num', type=int, default=230)
     p.add_argument('--filter', help='backend-specific packet filter override')
+    p.add_argument('--replay', metavar='FILE', help='Check a .pcap/.pcapng capture instead of live traffic: report what is blocked and what gets past. Needs no driver or administrator rights.')
+    p.add_argument('--csv', metavar='FILE', help='With --replay: write every blocked or missed packet to this file.')
+    p.add_argument('--local-ip', help='With --replay: IP of the gaming PC, if the capture does not use private addresses.')
     return p
 
 def main():
@@ -172,7 +175,9 @@ def main():
     console = logging.StreamHandler()
     console.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
     lines = queue.SimpleQueue()
-    logging.basicConfig(level=getattr(logging,args.log_level.upper()), handlers=[logging.handlers.QueueHandler(lines)])
+    to_queue = logging.handlers.QueueHandler(lines)
+    to_queue.setFormatter(logging.Formatter('%(message)s'))
+    logging.basicConfig(level='WARNING' if args.replay else args.log_level.upper(), handlers=[to_queue])
     listener = logging.handlers.QueueListener(lines, console)
     listener.start()
     try: return start(args)
@@ -188,6 +193,9 @@ def start(args):
         args.block_types = {item.strip() for item in requested.split(',') if item.strip()}
         unknown = args.block_types - valid_types
         if unknown: raise SystemExit('Unknown anomaly type(s): ' + ', '.join(sorted(unknown)))
+    if args.replay:
+        from replay import run_replay
+        return run_replay(args)
     args.backend = args.backend or ('windows' if sys.platform == 'win32' else 'linux')
     if args.backend == 'linux': from backends.linux_nfqueue import run
     else: from backends.windows_windivert import run

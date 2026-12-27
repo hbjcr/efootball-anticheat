@@ -1,7 +1,6 @@
 """Linux NFQUEUE backend with protocol match-state gating."""
 import logging, time, ipaddress
-from anticheat import SlipClassifier
-from match_session import MatchSessionTracker
+from engine import Engine
 
 def _is_local(addr):
     try:
@@ -20,7 +19,7 @@ def run(args, classifier):
     except ImportError as e:
         raise SystemExit("Requires Scapy: pip install scapy") from e
 
-    streams, sessions = {}, MatchSessionTracker()
+    engine = Engine(args.block_types, args.max_drop_run)
     q = NetfilterQueue()
     def handle(packet):
         try:
@@ -32,23 +31,15 @@ def run(args, classifier):
             payload = bytes(udp.payload)
             flow = (ip.src, ip.dst, int(udp.sport), int(udp.dport))
             inbound = not _is_local(ip.src)
-            mode = sessions.observe(payload, inbound, flow, time.monotonic())
-            for expired in sessions.expire():
-                streams.pop(expired, None)
-            if mode is None:
-                packet.accept(); return
-            stream = streams.setdefault(flow, SlipClassifier())
-            result = stream.inspect(payload, time.monotonic()) if mode == "p2p" else stream.inspect_client_server(payload, time.monotonic())
-            if result and result.slip and result.types & args.block_types:
-                msg = "%s %s seq=%d seq_delta=%+d timing_delta=%+.1fms elapsed=%.1fms expected=%.1fms" % (mode, "+".join([result.anomaly_type] + sorted(result.types - {result.anomaly_type})), result.sequence, result.sequence_delta, result.jump_ms, result.elapsed_ms, result.expected_ms)
-                if args.monitor_only:
-                    logging.warning("DETECTED (MONITOR ONLY; packet allowed): %s", msg); packet.accept()
-                elif stream.should_drop(result, args.block_types, args.max_drop_run):
-                    logging.warning("BLOCKED %s PACKET: %s", result.anomaly_type, msg); packet.drop()
-                else: packet.accept()
-            else:
-                stream.should_drop(result, args.block_types)
+            decision = engine.process(payload, inbound, flow, time.monotonic())
+            if not decision.flagged:
                 packet.accept()
+            elif args.monitor_only:
+                logging.warning("DETECTED (MONITOR ONLY; packet allowed): %s", decision.describe()); packet.accept()
+            elif decision.drop:
+                logging.warning("BLOCKED %s PACKET: %s", decision.result.anomaly_type, decision.describe()); packet.drop()
+            else:
+                logging.warning("ALLOWED (DROP LIMIT): %s", decision.describe()); packet.accept()
         except Exception:
             logging.exception("Packet processing error; accepting packet"); packet.accept()
 
