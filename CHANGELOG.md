@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0-beta.2 — 2026-12-27
+
+* **`tx` now reflects what actually leaves the wire.** The outbound-per-second figure
+  previously counted every outbound game packet inspected, including ones the limiter then
+  dropped, so with the limiter on it overstated the real send rate. It now reports packets
+  actually sent (attempts minus limiter drops). With the limiter off or in monitor-only
+  mode nothing is dropped, so the number is unchanged there.
+* **`tx` is shown out of the expected 54/s**, matching the `rx` and `cln` readouts, instead
+  of the moving outbound budget.
+* **Release workflow** publishes each platform's binary independently, so the Windows build
+  is no longer held back by the slower Linux (scapy) compile, with ccache added to speed up
+  repeat Linux builds.
+
 ## 0.1.0-beta.1 — 2026-12-27
 
 First release of efootball-anticheat: a protocol-aware eFootball UDP timing-anomaly
