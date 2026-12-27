@@ -87,6 +87,7 @@ def build_parser():
     p = argparse.ArgumentParser(description='Detect/block eFootball P2P and client-server UDP timing anomaly candidates.')
     p.add_argument('--backend', choices=('linux','windows'))
     p.add_argument('--monitor-only', action='store_true')
+    p.add_argument('--block-anomalies', default='all', help='Comma-separated anomaly types to drop: HOLD,BURST,STALL,REORDER,TIMING; default all. Use none to allow all.')
     p.add_argument('--log-level', choices=('debug','info','warning','error'), default='info')
     p.add_argument('--queue-num', type=int, default=230)
     p.add_argument('--filter', help='backend-specific packet filter override')
@@ -95,6 +96,14 @@ def build_parser():
 def main():
     args = build_parser().parse_args()
     logging.basicConfig(level=getattr(logging,args.log_level.upper()), format='%(asctime)s %(levelname)s %(message)s')
+    valid_types = {'HOLD', 'BURST', 'STALL', 'REORDER', 'TIMING'}
+    requested = args.block_anomalies.strip().upper()
+    if requested == 'ALL': args.block_types = valid_types
+    elif requested == 'NONE': args.block_types = set()
+    else:
+        args.block_types = {item.strip() for item in requested.split(',') if item.strip()}
+        unknown = args.block_types - valid_types
+        if unknown: raise SystemExit('Unknown anomaly type(s): ' + ', '.join(sorted(unknown)))
     args.backend = args.backend or ('windows' if sys.platform == 'win32' else 'linux')
     if args.backend == 'linux': from backends.linux_nfqueue import run
     else: from backends.windows_windivert import run
