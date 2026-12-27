@@ -57,5 +57,5 @@ class MatchSessionTracker:
                 self.p2p_counts.pop(flow, None)
                 self.last_game.pop(flow, None)
                 expired.append(flow)
-                logging.info("Match data idle for 3s; session state reset.")
+                logging.debug("Match data idle for 3s; session state reset.")
         return expired
