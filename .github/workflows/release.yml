@@ -1,0 +1,119 @@
+name: Release
+
+# Compiles anticheat.py into a standalone native binary with Nuitka on each
+# platform and attaches the archives to the GitHub release. Runs when a v* tag
+# is pushed, when a release is published from the web UI (the tag created there
+# does not emit a push event), or on demand.
+on:
+  push:
+    tags: ['v*', '[0-9]*']
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and release (e.g. v1.0.0)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: linux-x64
+          - os: windows-latest
+            name: windows-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # --- Linux: Nuitka needs gcc (present) + patchelf for --onefile; bundle
+      # the live-capture deps so the compiled binary can run the NFQUEUE backend.
+      - name: Install build deps (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y patchelf libnetfilter-queue-dev
+          python -m pip install --upgrade pip
+          pip install "nuitka[onefile]" scapy netfilterqueue
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          python -m nuitka --onefile --assume-yes-for-downloads \
+            --include-module=backends.linux_nfqueue \
+            --include-package=scapy --include-package-data=scapy \
+            --include-module=netfilterqueue \
+            --output-filename=anticheat \
+            anticheat.py
+
+      # --- Windows: Nuitka uses MSVC (present on the runner). pydivert ships the
+      # WinDivert .dll/.sys as package data, which must be bundled explicitly.
+      - name: Install build deps (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install "nuitka[onefile]" pydivert
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m nuitka --onefile --assume-yes-for-downloads --msvc=latest `
+            --include-module=backends.windows_windivert `
+            --include-package=pydivert --include-package-data=pydivert `
+            --output-filename=anticheat.exe `
+            anticheat.py
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          dir="efootball-anticheat-${{ matrix.name }}"
+          mkdir "$dir"
+          cp anticheat "$dir/"
+          cp README.md CHANGELOG.md "$dir/" 2>/dev/null || true
+          tar czf "$dir.tar.gz" "$dir"
+          echo "ASSET=$dir.tar.gz" >> "$GITHUB_ENV"
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = "efootball-anticheat-${{ matrix.name }}"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item anticheat.exe "$dir\"
+          Copy-Item README.md,CHANGELOG.md "$dir\" -ErrorAction SilentlyContinue
+          Compress-Archive -Path $dir -DestinationPath "$dir.zip"
+          "ASSET=$dir.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ env.ASSET }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish binaries to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          files: dist/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
