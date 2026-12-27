@@ -11,7 +11,7 @@ DEFAULT_FILTER = "udp"
 # WINDIVERT_PRIORITY_HIGHEST: see packets before any other WinDivert program.
 # Order is undefined if another program also uses this value.
 PRIORITY = 30000
-STATUS_S = 15  # seconds between "Running" lines
+STATUS_S = 1  # seconds between updates of the status line
 
 def _arrival_clock():
     """Return a function giving a packet's arrival time in seconds.
@@ -43,6 +43,8 @@ def run(args, classifier):
     arrival = _arrival_clock()
     captured = processed = blocked = allowed = 0
     last_status = None
+    def totals():
+        return f"UDP packets={captured}, match packets checked={processed}, anomalies blocked={blocked}, anomalies allowed={allowed}"
     logging.info("Starting WinDivert capture. Filter=%r priority=%d", expression, PRIORITY)
     logging.info("Protocol signatures will be matched in Python; anomaly blocking=%s; monitor-only=%s",
                  sorted(args.block_types), args.monitor_only)
@@ -61,8 +63,7 @@ def run(args, classifier):
                     if last_status is None: last_status = now
                     elif now - last_status >= STATUS_S:
                         last_status = now
-                        logging.info("Running%s: UDP packets=%d, match packets checked=%d, anomalies blocked=%d, anomalies allowed=%d",
-                                     " (MONITOR ONLY, NOT BLOCKING)" if args.monitor_only else "", captured, processed, blocked, allowed)
+                        logging.info("Running%s: %s", " (MONITOR ONLY, NOT BLOCKING)" if args.monitor_only else "", totals(), extra={"status": True})
                     decision = engine.process(payload, inbound, flow, now)
                     if decision.mode is None:
                         divert.send(packet); continue
@@ -83,3 +84,6 @@ def run(args, classifier):
     except Exception:
         logging.exception("WinDivert capture stopped due to error")
         raise
+    finally:
+        logging.info("", extra={"status": True})
+        logging.info("Totals: %s", totals())

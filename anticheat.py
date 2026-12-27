@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """eFootball protocol-aware timing anomaly classifier and packet blocker."""
 from __future__ import annotations
-import argparse, logging, logging.handlers, queue, sys, time
+import argparse, logging, logging.handlers, queue, shutil, sys, time
 from dataclasses import dataclass
 from typing import Optional
 
@@ -154,6 +154,23 @@ class SlipClassifier:
         seq = (0xFFFF - (raw ^ CS_SERVER_MASK)) & 0xFFFF
         return self._compare(seq, timestamp, "client-server")
 
+class Console(logging.StreamHandler):
+    """Prints log lines, and keeps one status line updating in place below them.
+
+    Records logged with extra={"status": True} replace the status line; an empty one
+    removes it. Without a real console (output sent to a file) they are not printed.
+    """
+    status = ""
+    def emit(self, record):
+        live = self.stream.isatty()
+        if live and self.status: self.stream.write("\r" + " " * len(self.status) + "\r")
+        if getattr(record, "status", False):
+            width = shutil.get_terminal_size().columns - 1
+            self.status = record.getMessage()[:width] if live else ""
+        else: super().emit(record)
+        if self.status: self.stream.write(self.status)
+        self.flush()
+
 def build_parser():
     p = argparse.ArgumentParser(description='Detect/block eFootball P2P and client-server UDP timing anomaly candidates.')
     p.add_argument('--backend', choices=('linux','windows'))
@@ -172,7 +189,7 @@ def main():
     args = build_parser().parse_args()
     # Write logs from a separate thread. Selecting text in a Windows console blocks writes to
     # it; done from the packet loop, that would freeze all diverted traffic.
-    console = logging.StreamHandler()
+    console = Console()
     console.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
     lines = queue.SimpleQueue()
     to_queue = logging.handlers.QueueHandler(lines)

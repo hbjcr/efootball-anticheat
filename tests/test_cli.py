@@ -39,6 +39,29 @@ class CommandLineTests(unittest.TestCase):
         self.main(run=lambda *a: anticheat.logging.warning("BLOCKED %d", 7), stderr=out)
         self.assertRegex(out.getvalue(), r"^\S+ \S+ WARNING BLOCKED 7\n$")
 
+    def show(self, terminal):
+        class Screen(io.StringIO):
+            def isatty(self): return terminal
+        out = Screen()
+        def backend(*a):
+            log = anticheat.logging.info
+            log("Running: 1", extra={"status": True})
+            log("BLOCKED x")
+            log("Running: 2", extra={"status": True})
+            log("", extra={"status": True})
+            log("Totals: 2")
+        self.main(run=backend, stderr=out)
+        return out.getvalue()
+
+    def test_status_line_updates_in_place(self):
+        text = self.show(terminal=True)
+        lines = [line.split("\r")[-1] for line in text.split("\n")]     # what stays on screen
+        self.assertEqual([line[-9:] for line in lines], ["BLOCKED x", "Totals: 2", ""])
+        self.assertIn("Running: 2", text)
+
+    def test_status_line_is_left_out_of_a_log_file(self):
+        self.assertNotIn("Running", self.show(terminal=False))
+
     def test_paused_console_does_not_stop_packet_handling(self):
         released, finished = threading.Event(), threading.Event()
         class Paused(io.StringIO):

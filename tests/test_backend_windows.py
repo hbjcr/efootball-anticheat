@@ -100,6 +100,10 @@ class WindowsBackendTests(unittest.TestCase):
         packets = [packet(t, p2p(i)) for i, t in enumerate(times)]
         self.assertEqual(run(packets, max_drop_run=2), [packets[150], packets[151], packets[-1]])
 
+    def test_totals_are_logged_on_exit(self):
+        with self.assertLogs(level="INFO") as logs: run(self.stream(p2p))
+        self.assertIn("Totals: UDP packets=151, match packets checked=52, anomalies blocked=1", logs.output[-1])
+
     def test_opens_at_highest_windivert_priority(self):
         run([])
         self.assertEqual(priorities, [30000])
