@@ -100,6 +100,15 @@ class WindowsBackendTests(unittest.TestCase):
         packets = [packet(t, p2p(i)) for i, t in enumerate(times)]
         self.assertEqual(run(packets, max_drop_run=2), [packets[150], packets[151], packets[-1]])
 
+    def test_swapped_packets_reach_the_game_unless_reorder_is_selected(self):
+        packets = self.stream(p2p)[:-1]
+        for distance in (1, 5):                        # 5 back is over 40 ms, so it is also a SLIP
+            late = packet(packets[120 + distance].t + .0005, packets[120].payload)
+            swapped = packets[:120] + packets[121:121 + distance] + [late] + packets[121 + distance:]
+            dropped = run(swapped, block=ALL - {"REORDER"})
+            self.assertNotIn(late, dropped)
+            self.assertIn(late, run(swapped))
+
     def test_totals_are_logged_on_exit(self):
         with self.assertLogs(level="INFO") as logs: run(self.stream(p2p))
         self.assertIn("Totals: UDP packets=151, match packets checked=52, anomalies blocked=1", logs.output[-1])

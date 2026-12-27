@@ -13,6 +13,15 @@ IDLE_MS = 3000.0   # past this the stream was idle, not held
 CS_SERVER_MASK = 0x113F
 
 ANOMALY_TYPES = ('SLIP', 'HOLD', 'BURST', 'STALL', 'REORDER', 'TIMING', 'DUPLICATE')
+# REORDER is off by default: a swapped packet still carries a frame the game needs, so
+# dropping it leaves the game with fewer than 54 a second while the opponent gets them all.
+DEFAULT_BLOCK = tuple(t for t in ANOMALY_TYPES if t != 'REORDER')
+
+def selected(result, block_types) -> bool:
+    """True if this packet matches a selected type. Out-of-order packets follow REORDER alone."""
+    if result is None: return False
+    if result.anomaly_type == 'REORDER': return 'REORDER' in block_types
+    return bool(result.types & block_types)
 # A sequence further behind the newest one than this is a restarted counter, not a late packet.
 REORDER_WINDOW = 256
 # This many consecutive +1 steps behind the newest sequence is also a restarted counter.
@@ -88,7 +97,7 @@ class SlipClassifier:
         if not result.types:
             self.drop_run, self.passthrough = 0, False
             return False
-        if not result.types & block_types: return False
+        if not selected(result, block_types): return False
         if "DUPLICATE" in result.types: return True
         if max_run == 0: return True
         if self.passthrough: return False
@@ -175,7 +184,7 @@ def build_parser():
     p = argparse.ArgumentParser(description='Detect/block eFootball P2P and client-server UDP timing anomaly candidates.')
     p.add_argument('--backend', choices=('linux','windows'))
     p.add_argument('--monitor-only', action='store_true')
-    p.add_argument('--block-anomalies', default='all', help='Comma-separated anomaly types to drop: ' + ','.join(ANOMALY_TYPES) + '; default all. Use none to allow all.')
+    p.add_argument('--block-anomalies', default=','.join(DEFAULT_BLOCK), help='Comma-separated anomaly types to drop: ' + ','.join(ANOMALY_TYPES) + '. Default: all except REORDER. Use all to include it, none to allow everything.')
     p.add_argument('--max-drop-run', type=int, default=MAX_DROP_RUN, help='Optional cap on new-data packets dropped in a row; after it, packets pass until one is on time. Default %(default)s = no limit.')
     p.add_argument('--log-level', choices=('debug','info','warning','error'), default='info')
     p.add_argument('--queue-num', type=int, default=230)
