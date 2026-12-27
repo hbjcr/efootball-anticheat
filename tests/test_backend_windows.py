@@ -83,6 +83,21 @@ class WindowsBackendTests(unittest.TestCase):
         with mock.patch("ctypes.windll", types.SimpleNamespace(kernel32=k32), create=True):
             self.assertEqual(run(packets), [])
 
+    def test_slow_stream_is_not_dropped_forever(self):
+        for hz in (13, 5, 1):
+            packets = self.stream(p2p)[:-1]
+            start = packets[-1].t
+            packets += [packet(start + (i + 1) / hz, p2p(150 + i)) for i in range(60)]
+            self.assertEqual(len(run(packets)), 2, hz)
+
+    def test_blocking_resumes_after_recovery(self):
+        times = [1 + i / 54 for i in range(150)]
+        for _ in range(5): times.append(times[-1] + .1)       # slow: 2 dropped, then pass
+        for _ in range(20): times.append(times[-1] + 1 / 54)  # normal again
+        times.append(times[-1] + .1)                          # a new hold
+        packets = [packet(t, p2p(i)) for i, t in enumerate(times)]
+        self.assertEqual(run(packets), [packets[150], packets[151], packets[-1]])
+
     def test_opens_at_highest_windivert_priority(self):
         run([])
         self.assertEqual(priorities, [30000])

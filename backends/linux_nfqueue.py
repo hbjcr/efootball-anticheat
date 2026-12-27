@@ -43,9 +43,11 @@ def run(args, classifier):
                 msg = "%s %s seq=%d seq_delta=%+d timing_delta=%+.1fms elapsed=%.1fms expected=%.1fms" % (mode, "+".join([result.anomaly_type] + sorted(result.types - {result.anomaly_type})), result.sequence, result.sequence_delta, result.jump_ms, result.elapsed_ms, result.expected_ms)
                 if args.monitor_only:
                     logging.warning("DETECTED (MONITOR ONLY; packet allowed): %s", msg); packet.accept()
-                else:
+                elif stream.should_drop(result, args.block_types):
                     logging.warning("BLOCKED %s PACKET: %s", result.anomaly_type, msg); packet.drop()
+                else: packet.accept()
             else:
+                stream.should_drop(result, args.block_types)
                 packet.accept()
         except Exception:
             logging.exception("Packet processing error; accepting packet"); packet.accept()

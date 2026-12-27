@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """eFootball protocol-aware timing anomaly classifier and packet blocker."""
 from __future__ import annotations
-import argparse, logging, sys, time
+import argparse, logging, logging.handlers, queue, sys, time
 from dataclasses import dataclass
 from typing import Optional
 
@@ -17,6 +17,10 @@ ANOMALY_TYPES = ('SLIP', 'HOLD', 'BURST', 'STALL', 'REORDER', 'TIMING', 'DUPLICA
 REORDER_WINDOW = 256
 # This many consecutive +1 steps behind the newest sequence is also a restarted counter.
 RESTART_RUN = 10
+# Most packets carrying new data that may be dropped in a row. In lockstep, dropping them
+# stalls the game, which makes the next packet late too: without a limit the blocker would
+# drop everything and the match could never recover.
+MAX_DROP_RUN = 2
 
 @dataclass
 class SlipResult:
@@ -60,6 +64,8 @@ class SlipClassifier:
         self.last_seq = 0
         self.behind_run = 0
         self.seen = set()
+        self.drop_run = 0
+        self.passthrough = False
 
     def _anchor(self, now: float, seq: int, reset: bool = False):
         self.newest = (now, seq)
@@ -72,6 +78,26 @@ class SlipClassifier:
     def _tally(self, anomaly: str):
         self.count += 1
         self.counts[anomaly] = self.counts.get(anomaly, 0) + 1
+
+    def should_drop(self, result: Optional[SlipResult], block_types) -> bool:
+        """Decide on the packet just inspected. Call once per packet, in order.
+
+        After MAX_DROP_RUN drops in a row, packets pass until one arrives on time.
+        Repeats of data already received are always safe to drop.
+        """
+        if result is None: return False
+        if not result.types:
+            self.drop_run, self.passthrough = 0, False
+            return False
+        if not result.types & block_types: return False
+        if "DUPLICATE" in result.types: return True
+        if self.passthrough: return False
+        self.drop_run += 1
+        if self.drop_run > MAX_DROP_RUN:
+            self.passthrough = True
+            logging.warning("Stream is not recovering; letting packets through until one arrives on time.")
+            return False
+        return True
 
     def _compare(self, seq16: int, timestamp: Optional[float], mode: str) -> SlipResult:
         seq = self.unwrap.push(seq16)
@@ -140,7 +166,18 @@ def build_parser():
 
 def main():
     args = build_parser().parse_args()
-    logging.basicConfig(level=getattr(logging,args.log_level.upper()), format='%(asctime)s %(levelname)s %(message)s')
+    # Write logs from a separate thread. Selecting text in a Windows console blocks writes to
+    # it; done from the packet loop, that would freeze all diverted traffic.
+    console = logging.StreamHandler()
+    console.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
+    lines = queue.SimpleQueue()
+    logging.basicConfig(level=getattr(logging,args.log_level.upper()), handlers=[logging.handlers.QueueHandler(lines)])
+    listener = logging.handlers.QueueListener(lines, console)
+    listener.start()
+    try: return start(args)
+    finally: listener.stop()
+
+def start(args):
     valid_types = set(ANOMALY_TYPES)
     requested = args.block_anomalies.strip().upper()
     if requested == 'ALL': args.block_types = valid_types
