@@ -26,7 +26,7 @@ def cs(seq):
     raw = (0xFFFF - seq) ^ 0x113F
     return b"\xf1\x88" + bytes(7) + raw.to_bytes(2, "big") + bytes(13)
 
-def run(packets, monitor_only=False, block=ALL, max_drop_run=0):
+def run(packets, monitor_only=False, block=ALL, max_drop_run=0, limit_outbound=False):
     sent, clock = [], [0.0]
     priorities.clear()
     class Divert:
@@ -42,7 +42,7 @@ def run(packets, monitor_only=False, block=ALL, max_drop_run=0):
                 yield p
         def send(self, p): sent.append(p)
     args = types.SimpleNamespace(filter=None, block_types=block, monitor_only=monitor_only,
-                                 max_drop_run=max_drop_run)
+                                 max_drop_run=max_drop_run, limit_outbound=limit_outbound)
     with mock.patch.dict(sys.modules, {"pydivert": types.SimpleNamespace(WinDivert=Divert)}), \
          mock.patch("time.perf_counter", lambda: clock[0]):
         windows_windivert.run(args, None)
@@ -115,6 +115,19 @@ class WindowsBackendTests(unittest.TestCase):
             self.assertLessEqual(len(line.split(":", 2)[2]), 79, line)
         # The previously-unprinted "passed" counter is now surfaced.
         self.assertTrue(any(" psd " in line for line in status))
+
+    def test_tx_reports_packets_actually_sent_not_attempted(self):
+        # Activate p2p (100 inbound), then send 60 outbound in the same second.
+        # Before any second completes the budget is 54, so packets 55-60 are
+        # rate-limited and dropped; tx must report 54 sent, not 60 attempted.
+        pkts = [packet(1.0 + i * 0.001, p2p(i)) for i in range(100)]
+        pkts += [packet(1.1 + j * 0.001, p2p(9000 + j), inbound=False) for j in range(60)]
+        pkts += [packet(2.5, p2p(100))]  # advances the window so window 0's tx is reported
+        with self.assertLogs(level="INFO") as logs:
+            run(pkts, limit_outbound=True)
+        status = [line for line in logs.output if " | rx " in line]
+        self.assertTrue(any("tx 54/54" in line for line in status), status)
+        self.assertFalse(any("tx 60/54" in line for line in status), status)
 
     def test_totals_are_logged_on_exit(self):
         with self.assertLogs(level="INFO") as logs: run(self.stream(p2p))

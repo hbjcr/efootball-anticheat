@@ -55,6 +55,7 @@ def run(args, classifier):
     processed = blocked = allowed = rate_limited = 0
     last_status_window = None
     last_rate_limit_log_window = None
+    outbound_dropped = {}   # window -> outbound game packets the limiter actually dropped
 
     def totals():
         return (
@@ -89,6 +90,9 @@ def run(args, classifier):
                         last_status_window = status_window
                         received, clean = engine.rate.current
                         outbound = engine.outbound_packets_per_second(now, completed=True)
+                        # tx reports what actually left the wire: attempts in the
+                        # completed window minus what the limiter dropped in it.
+                        sent = max(0, outbound - outbound_dropped.get(status_window - 1, 0))
                         logging.info(
                             "%slim=%s | rx %d/%d cln %d/%d | tx %d/%d | chk %d blk %d psd %d rl %d",
                             "[MON] " if args.monitor_only else "",
@@ -97,7 +101,7 @@ def run(args, classifier):
                             GAME_RATE,
                             clean,
                             GAME_RATE,
-                            outbound,
+                            sent,
                             GAME_RATE,
                             processed,
                             blocked,
@@ -121,6 +125,8 @@ def run(args, classifier):
                             divert.send(packet)
                         else:
                             rate_limited += 1
+                            outbound_dropped[window] = outbound_dropped.get(window, 0) + 1
+                            outbound_dropped = {w: c for w, c in outbound_dropped.items() if w >= window - 1}
                             if window != last_rate_limit_log_window:
                                 last_rate_limit_log_window = window
                                 logging.warning(
