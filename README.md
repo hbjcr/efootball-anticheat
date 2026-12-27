@@ -57,7 +57,7 @@ Open **PowerShell as Administrator**, change to the repository root, then launch
 .\.venv\Scripts\python.exe slip_blocker.py --backend windows --log-level info
 ```
 
-Blocking is enabled by default. The default WinDivert filter limits interception to inbound UDP packets with the P2P `00 00` or client-server `F1 88` signatures. These protocol signatures substantially reduce unrelated traffic but are not cryptographic proof of game ownership; another app could theoretically emit matching payloads. Use `--filter` to override it. Keep the console open while playing. Stop the blocker with **Ctrl+C** to stop interception and return to normal packet handling. If the game disconnects or networking becomes unstable, stop it immediately.
+All classified anomaly types (HOLD, BURST, STALL, REORDER, TIMING) are blocked by default; use `--block-anomalies HOLD,BURST` to select a subset or `--block-anomalies none` to allow all. `--monitor-only` overrides blocking and allows every packet while logging candidates. The default WinDivert filter limits interception to inbound UDP packets with the P2P `00 00` or client-server `F1 88` signatures. These protocol signatures substantially reduce unrelated traffic but are not cryptographic proof of game ownership; another app could theoretically emit matching payloads. Use `--filter` to override it. Keep the console open while playing. Stop the blocker with **Ctrl+C** to stop interception and return to normal packet handling. If the game disconnects or networking becomes unstable, stop it immediately.
 
 ### 5. Optional diagnostic monitor mode
 
@@ -122,7 +122,7 @@ With the scoped NFQUEUE rule installed, start the listener as root from the repo
 sudo .venv/bin/python slip_blocker.py --backend linux --queue-num 230 --log-level info
 ```
 
-Blocking is enabled by default. Keep the listener running while the game is active. Stop it with **Ctrl+C**; because the rule uses `--queue-bypass`, traffic should continue normally when the listener is not running. Verify this behavior on your system before relying on it. Stop immediately if the game or network becomes unstable.
+All classified anomaly types (HOLD, BURST, STALL, REORDER, TIMING) are blocked by default; use `--block-anomalies HOLD,BURST` to select a subset or `--block-anomalies none` to allow all. `--monitor-only` overrides blocking and allows every packet while logging candidates. Keep the listener running while the game is active. Stop it with **Ctrl+C**; because the rule uses `--queue-bypass`, traffic should continue normally when the listener is not running. Verify this behavior on your system before relying on it. Stop immediately if the game or network becomes unstable.
 
 ### 5. Optional diagnostic monitor mode
 
@@ -160,6 +160,7 @@ Do not assume Ubuntu package commands work on Asuswrt-Merlin. Do not add queue r
 python slip_blocker.py --help
 --backend linux|windows     Select packet backend (auto-selected by OS if omitted)
 --monitor-only              Log detected candidates but allow them
+--block-anomalies all|none|TYPES  Select anomaly classes to drop (default all; TYPES is comma-separated)
 --log-level debug|info|warning|error
 --queue-num 230             Linux NFQUEUE number
 --filter FILTER             Backend-specific filter override (Windows WinDivert filter)
