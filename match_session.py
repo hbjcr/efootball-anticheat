@@ -90,8 +90,9 @@ class MatchSessionTracker:
                     self.p2p_recent[flow] = last   # let a reconnect resume without re-warming up
                 if was_active:
                     logging.info("match ended (data stopped 3s) — paused until next match")
-                else:
-                    logging.debug("Unconfirmed flow idle for 3 s; temporary state cleared.")
+                # A flow that never reached activation going idle is ordinary background
+                # UDP churn (anything starting 00 00 briefly matches the signature); it is
+                # not logged — at debug it floods out the useful per-packet detail.
         # Forget flows that dropped too long ago to count as the same match resuming.
         self.p2p_recent = {f: t for f, t in self.p2p_recent.items() if now - t <= REACTIVATE_GRACE}
         return expired
