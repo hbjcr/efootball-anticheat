@@ -231,7 +231,8 @@ def run(args, classifier):
                             outbound_dropped = {w: c for w, c in outbound_dropped.items() if w >= window - 1}
                             if window != last_rate_limit_log_window:
                                 last_rate_limit_log_window = window
-                                logging.debug("limiter: outbound trimmed to budget %d/s (running total 'rl')", budget)
+                                logging.debug("limiter: outbound trimmed to budget %d/s out of %d/s",
+                                              budget, engine.outbound_packets_per_second(now))
                         continue
                     if decision.mode is None:
                         divert.send(packet)
