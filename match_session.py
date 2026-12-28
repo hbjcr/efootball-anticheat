@@ -2,11 +2,20 @@
 import logging
 import time
 
+# A flow that went quiet only briefly (<= REACTIVATE_GRACE s) and comes back is treated as the
+# same match resuming after a reconnect/void: it resumes inspection after REACTIVATE_COUNT packets
+# instead of the full 100-packet warmup, closing the window a disconnect-bait cheater would get.
+# The grace is deliberately short so a genuinely new match (a longer gap) still warms up normally;
+# the short count lets the reconnection settle so its startup jitter isn't mistaken for a hold.
+REACTIVATE_GRACE = 10.0
+REACTIVATE_COUNT = 10
+
 class MatchSessionTracker:
     """Require match lifecycle signals before enabling game-data inspection."""
     def __init__(self):
         self.p2p_counts = {}
         self.p2p_active = set()
+        self.p2p_recent = {}
         self.e660 = {}
         self.cs_active = set()
         self.last_game = {}
@@ -34,12 +43,20 @@ class MatchSessionTracker:
                 logging.info("eFootball client-server match detected (relay handshake seen); inspecting game packets now.")
             return None
         if sig == b'\x00\x00' and inbound and len(payload) >= 6:
-            count = self.p2p_counts.get(flow, 0) + 1
-            self.p2p_counts[flow] = count
             self.last_game[flow] = now
-            if count >= 100 and flow not in self.p2p_active:
-                self.p2p_active.add(flow)
-                logging.info("eFootball peer-to-peer match detected (100 inbound game packets seen); inspecting game packets now.")
+            if flow not in self.p2p_active:
+                recent = self.p2p_recent.get(flow)
+                resuming = recent is not None and now - recent <= REACTIVATE_GRACE
+                needed = REACTIVATE_COUNT if resuming else 100
+                count = self.p2p_counts.get(flow, 0) + 1
+                self.p2p_counts[flow] = count
+                if count >= needed:
+                    self.p2p_active.add(flow)
+                    self.p2p_recent.pop(flow, None)
+                    if resuming:
+                        logging.info("eFootball peer-to-peer match resumed after a brief drop; inspecting game packets again.")
+                    else:
+                        logging.info("eFootball peer-to-peer match detected (100 inbound game packets seen); inspecting game packets now.")
             return "p2p" if flow in self.p2p_active else None
         if sig == b'\xf1\x88' and inbound and len(payload) >= 11:
             if flow in self.cs_active:
@@ -52,14 +69,19 @@ class MatchSessionTracker:
         expired = []
         for flow, last in list(self.last_game.items()):
             if now - last > 3:
-                was_active = flow in self.p2p_active or flow in self.cs_active
+                was_p2p = flow in self.p2p_active
+                was_active = was_p2p or flow in self.cs_active
                 self.p2p_active.discard(flow)
                 self.cs_active.discard(flow)
                 self.p2p_counts.pop(flow, None)
                 self.last_game.pop(flow, None)
                 expired.append(flow)
+                if was_p2p:
+                    self.p2p_recent[flow] = last   # let a reconnect resume without re-warming up
                 if was_active:
                     logging.info("Match data stopped for 3 s; session ended — inspection pauses until the next match.")
                 else:
                     logging.debug("Unconfirmed flow idle for 3 s; temporary state cleared.")
+        # Forget flows that dropped too long ago to count as the same match resuming.
+        self.p2p_recent = {f: t for f, t in self.p2p_recent.items() if now - t <= REACTIVATE_GRACE}
         return expired

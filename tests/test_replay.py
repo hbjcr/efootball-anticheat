@@ -90,6 +90,18 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("UNEXPLAINED", text)
 
+    def test_sequence_restart_is_not_counted_as_duplicates(self):
+        # A reconnect/void restarts the sequence counter mid-match. The replayed low numbers
+        # must not be mistaken for a flood of duplicates (the pre-fix behaviour on any reset).
+        first = [(100 + i * S, i) for i in range(300)]          # epoch 1: seq 0..299
+        t0 = 100 + 300 * S + 1.0                                # 1 s gap, under the 3 s expiry
+        second = [(t0 + i * S, i) for i in range(300)]          # epoch 2: sequence restarts at 0
+        code, text = self.report(pcap(first + second))
+        self.assertNotIn("UNEXPLAINED", text)
+        self.assertNotIn("DUPLICATE", text)
+        self.assertIn("Blocked: 0", text)
+        self.assertEqual(code, 0, text)
+
     def test_game_packets_per_second_out_of_54(self):
         items = [(100 + i * S, i) for i in range(600)]
         self.assertIn("received 54.0/54, clean 54.0/54", self.report(pcap(items))[1])

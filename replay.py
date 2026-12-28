@@ -13,6 +13,9 @@ SLOT = 1000.0 / 54.0
 # efootball-monitor src/p2p_delay.rs: SLIP_MS, STALL_MS, BUNCH_MS, PAUSE_MS, RATE_LOW, RATE_NOMINAL
 SLIP, STALL, BUNCH, PAUSE, RATE_LOW, RATE_NOMINAL = 40.0, 70.0, 9.0, 250.0, 35, 53
 IDLE = 3000.0
+# A sequence this far behind the newest one is a restarted counter (reconnect / match
+# restart), not a late packet. Matches engine.py's SlipClassifier REORDER_WINDOW.
+REORDER_WINDOW = 256
 
 # ---------------------------------------------------------------- capture files
 
@@ -109,6 +112,13 @@ class Audit:
         self.last_raw = raw
         seq = raw + self.base
         gap = ms - self.prev[0]
+        if seq < self.newest - REORDER_WINDOW:
+            # The sequence counter restarted (a reconnect or match restart), not a late or
+            # duplicate packet. Re-anchor a fresh epoch the way the live engine does, so the
+            # replayed low sequence numbers aren't miscounted as hundreds of duplicates.
+            self.prev = (ms, seq); self.newest = seq; self.seen = {seq: ms}
+            self.held = False; self.after_late = False
+            return set(), gap
         kinds = set()
         if gap <= PAUSE and abs(gap - (seq - self.prev[1]) * SLOT) >= SLIP: kinds.add("SLIP")
         if gap > STALL: kinds.add("HOLD")

@@ -42,5 +42,26 @@ class MatchSessionTests(unittest.TestCase):
         self.assertNotIn(self.flow, self.s.p2p_active)
         self.assertIsNone(self.s.observe(p2p(), True, self.flow, 4.6))
 
+    def test_recent_p2p_flow_reactivates_after_short_warmup(self):
+        # Activate, then lose the stream for a few seconds (a disconnect/void).
+        for i in range(100):
+            self.s.observe(p2p(), True, self.flow, i * .01)
+        self.s.expire(4.5)
+        self.assertNotIn(self.flow, self.s.p2p_active)
+        # Reconnecting within the grace window resumes after REACTIVATE_COUNT packets, not 100.
+        for i in range(9):
+            self.assertIsNone(self.s.observe(p2p(), True, self.flow, 5.0 + i * .01))
+        self.assertEqual(self.s.observe(p2p(), True, self.flow, 5.1), "p2p")
+        self.assertIn(self.flow, self.s.p2p_active)
+
+    def test_long_gap_still_requires_full_warmup(self):
+        # A flow that dropped longer ago than the grace window is treated as a fresh match.
+        for i in range(100):
+            self.s.observe(p2p(), True, self.flow, i * .01)
+        self.s.expire(4.5)
+        for i in range(10):  # ten packets, long after the grace window, must not reactivate
+            self.assertIsNone(self.s.observe(p2p(), True, self.flow, 200.0 + i * .01))
+        self.assertNotIn(self.flow, self.s.p2p_active)
+
 if __name__ == "__main__":
     unittest.main()

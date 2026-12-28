@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.0-beta.4 — 2026-12-27
+
+* **Fixed: a sequence restart was miscounted as hundreds of duplicates in the replay audit.** The
+  audit only recognized a 16-bit counter wraparound (a jump over 30000) as a restart, so when a
+  peer's sequence reset to a low number — a reconnect, or a new match reusing the same port — every
+  replayed number collided with one already seen and was tagged DUPLICATE, inflating "anomalies that
+  got past" by hundreds of phantom entries. The audit now treats a backward jump beyond the reorder
+  window (256) as a new sequence epoch and re-anchors, the way the live engine already does. On a
+  sample capture containing one reset, "got past" dropped from 524 to 4 (all benign pre-activation
+  warmup). Reporting only — detection is unchanged, and the audit still catches a broken classifier.
+* **Faster re-inspection after a brief drop.** A flow that went quiet for over 3 s lost its session
+  and had to re-earn the full 100-packet activation warmup before blocking could resume, leaving a
+  window after a reconnect/void with no inspection. A flow that was active within the last 10 s now
+  resumes after 10 packets instead of 100 (a short settle so the reconnection's own startup jitter
+  isn't mistaken for a hold); a longer gap is treated as a new match and warms up normally.
+
 ## 0.1.0-beta.3 — 2026-12-27
 
 * **Clearer console output.** All log and status lines reworded in plain, consistent terms
