@@ -125,10 +125,14 @@ class PacketRate:
     def tick(self, now):
         """Close every second that has ended. Call it for any packet, so a stalled match reads 0."""
         while self.start is not None and now - self.start >= 1.0:
-            self.current = tuple(self.bucket)
+            # Clean can never exceed the expected game rate — a second with more "clean" packets
+            # than 54 is a measurement artifact (e.g. a burst), so cap it. Received is left
+            # uncapped on purpose: it legitimately exceeds 54 when duplicates arrive.
+            clean = min(self.bucket[1], GAME_RATE)
+            self.current = (self.bucket[0], clean)
             self.has_completed = True
             self.window_index += 1
-            self.sums = [a + b for a, b in zip(self.sums, self.bucket)]
+            self.sums = [self.sums[0] + self.bucket[0], self.sums[1] + clean]
             self.empty += 1                 # empty seconds count only if more packets follow
             if self.bucket[0]: self.seconds, self.empty = self.seconds + self.empty, 0
             self.bucket = [0, 0]
