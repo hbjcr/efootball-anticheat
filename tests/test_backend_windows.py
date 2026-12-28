@@ -28,7 +28,7 @@ def cs(seq):
     return b"\xf1\x88" + bytes(7) + raw.to_bytes(2, "big") + bytes(13)
 
 def run(packets, monitor_only=False, block=ALL, max_drop_run=0, limit_outbound=False,
-        repair_reorder=False, repair_deadline_ms=50):
+        repair_reorder=False, repair_deadline_ms=50, fill_gaps=False):
     sent, clock = [], [0.0]
     priorities.clear()
     class Divert:
@@ -45,7 +45,8 @@ def run(packets, monitor_only=False, block=ALL, max_drop_run=0, limit_outbound=F
         def send(self, p): sent.append(p)
     args = types.SimpleNamespace(filter=None, block_types=block, monitor_only=monitor_only,
                                  max_drop_run=max_drop_run, limit_outbound=limit_outbound,
-                                 repair_reorder=repair_reorder, repair_deadline_ms=repair_deadline_ms)
+                                 repair_reorder=repair_reorder, repair_deadline_ms=repair_deadline_ms,
+                                 fill_gaps=fill_gaps)
     with mock.patch.dict(sys.modules, {"pydivert": types.SimpleNamespace(WinDivert=Divert)}), \
          mock.patch("time.perf_counter", lambda: clock[0]):
         windows_windivert.run(args, None)
@@ -187,6 +188,24 @@ class WindowsBackendTests(unittest.TestCase):
         self.assertIn(103, delivered)
         self.assertIn(104, delivered)
         self.assertNotIn(102, delivered)                         # the lost slot stays lost
+
+    def test_fill_gaps_synthesises_a_standin_for_a_lost_packet(self):
+        # EXPERIMENTAL --fill-gaps: 102 never arrives; a stand-in forged from 101 fills the slot.
+        pkts = self.activated([100, 101])
+        pkts.append(packet(1 + 102 / 54, p2p(103)))              # gap at 102 → hold 103
+        pkts.append(packet(1 + 102 / 54 + 0.2, p2p(104)))        # 200 ms later → flush the gap
+        with self.assertLogs(level="INFO") as logs:
+            run(pkts, repair_reorder=True, repair_deadline_ms=50, fill_gaps=True)
+        delivered = _game_sends(min_seq=100)
+        self.assertIn(102, delivered)                            # lost slot now carries a stand-in
+        self.assertTrue(any("Session totals" in l and "gaps filled 1" in l for l in logs.output))
+
+    def test_fill_gaps_off_by_default_leaves_the_loss(self):
+        pkts = self.activated([100, 101])
+        pkts.append(packet(1 + 102 / 54, p2p(103)))
+        pkts.append(packet(1 + 102 / 54 + 0.2, p2p(104)))
+        run(pkts, repair_reorder=True, repair_deadline_ms=50)    # no --fill-gaps
+        self.assertNotIn(102, _game_sends(min_seq=100))
 
     def test_repair_delivers_a_hold_instead_of_dropping(self):
         pkts = self.activated([100])

@@ -1,4 +1,5 @@
 """Windows WinDivert backend; capture UDP first, then match eFootball signatures in user space."""
+import copy
 import ctypes
 import logging
 import time
@@ -45,7 +46,7 @@ def _block_label(anomaly_type):
 
 
 def run(args, classifier):
-    from anticheat import __version__
+    from anticheat import __version__, CS_SERVER_MASK
     try:
         import pydivert
     except ImportError as e:
@@ -64,6 +65,7 @@ def run(args, classifier):
     seen_types = set()      # anomaly types already announced live, so each is noted once
     repair = getattr(args, "repair_reorder", False) and not args.monitor_only
     deadline = getattr(args, "repair_deadline_ms", 50) / 1000.0
+    fill_gaps = getattr(args, "fill_gaps", False) and repair   # EXPERIMENTAL
     buffers = {}            # inbound flow -> ReorderBuffer, when --repair-reorder is on
 
     def _hold_copy(pkt):
@@ -74,6 +76,28 @@ def run(args, classifier):
         except Exception:
             return pkt
 
+    def _fill_packet(template, seq):
+        # EXPERIMENTAL. Synthesise a stand-in for a genuinely lost slot: copy the last delivered
+        # packet and rewrite its sequence field to the missing slot so the game still gets ~54/s.
+        # Stale data, fed only to our own game client — nothing is sent to the opponent or server.
+        try:
+            clone = _hold_copy(template)
+            if clone is template:                 # couldn't make a pydivert copy (e.g. a test stub)
+                clone = copy.copy(template)
+            buf = bytearray(clone.payload)
+            wire = seq & 0xFFFF
+            if buf[:2] == b"\x00\x00" and len(buf) >= 4:          # p2p: plain seq at bytes 2-3
+                buf[2:4] = wire.to_bytes(2, "big")
+            elif buf[:2] == b"\xf1\x88" and len(buf) >= 11:       # C-S: obfuscated counter at 9-10
+                buf[9:11] = (((0xFFFF - wire) & 0xFFFF) ^ CS_SERVER_MASK).to_bytes(2, "big")
+            else:
+                return None
+            clone.payload = bytes(buf)
+        except Exception:
+            return None
+        logging.debug("fill: synthesised stand-in for lost seq %d (copy of last delivered)", seq)
+        return clone
+
     def totals():
         base = f"checked {processed} · blocked {blocked} · passed {allowed} · limiter-trimmed {rate_limited}"
         if repair and buffers:
@@ -82,6 +106,8 @@ def run(args, classifier):
             dup = sum(b.dup for b in buffers.values())
             worst = max(b.max_hold_ms for b in buffers.values())
             base += f" · reorder: re-sequenced {rep} · gaps skipped {lost} · dups {dup} · worst delay {worst:.0f}ms"
+            if fill_gaps:
+                base += f" · gaps filled {sum(b.filled for b in buffers.values())} (experimental)"
         if detected:
             base += " · detected " + ", ".join(f"{k} {v}" for k, v in detected.most_common())
         return base
@@ -91,6 +117,7 @@ def run(args, classifier):
     if getattr(args, "limit_outbound", False): extras += " · limiter on"
     if args.monitor_only: extras += " · monitor-only (nothing dropped)"
     if repair: extras += " · repair on (anomalies delivered in order, not dropped)"
+    if fill_gaps: extras += " · EXPERIMENTAL fill-gaps on (lost slots get a synthesised stand-in)"
     logging.info("eFootball anti-cheat v%s · WinDivert · blocking %s%s · watching for matches",
                  __version__, blocking, extras)
     if repair:
@@ -200,7 +227,9 @@ def run(args, classifier):
                         # game in order, holding out-of-order ones until the gap fills.
                         buf = buffers.get(flow)
                         if buf is None:
-                            buf = buffers[flow] = ReorderBuffer(deadline_s=deadline, copy=_hold_copy)
+                            buf = buffers[flow] = ReorderBuffer(
+                                deadline_s=deadline, copy=_hold_copy,
+                                fill=_fill_packet if fill_gaps else None)
                             logging.debug("repair: buffer created for inbound flow, re-sequencing on")
                         ready = buf.offer(decision.result.sequence, packet, now)
                         for p in ready:

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.1.0-beta.5 — 2026-12-28
+
+* **`--repair-reorder` renamed to `--repair`.** The old spelling is removed (it undersold what the
+  mode does — it repairs hold/slip/burst/stall, not only reorders).
+* **New `--fill-gaps` (EXPERIMENTAL, needs `--repair`).** When a packet is genuinely lost, synthesise
+  a stand-in from the last delivered packet (a copy with its sequence rewritten to the missing slot)
+  so the game still gets ~54/s, instead of leaving the gap. Only short loss runs (≤8 slots) are
+  filled; bigger gaps are left alone. Touches only your own inbound stream to your own client —
+  nothing is sent to anyone, and it cannot be an advantage (stale frames). Off by default and
+  flagged experimental because it is probably counterproductive versus the game's own extrapolation;
+  it exists so the behaviour can be observed. Lost slots are still counted as `gaps skipped` on top
+  of `gaps filled`, and `--log-level debug` logs each synthesised stand-in.
+* **Per-event detail restored behind `--log-level debug`.** The concise live summary stays the
+  default; debug now shows each flagged packet again — `Blocked inbound … : …` in block mode and
+  `repair …: seq … delivered … held … — …` in repair mode (every flagged type, not only reorders).
+* **Less debug noise.** Removed the per-flow "Unconfirmed flow idle" line that flooded debug output
+  with ordinary background-UDP churn.
+* **New scrolling `inspecting — …` heartbeat** (about once a minute) and a per-anomaly-type detection
+  breakdown (`detecting inbound REORDER anomalies` live; `detected REORDER n, …` in totals), so the
+  log shows ongoing processing and what is being manipulated — in both block and repair mode.
+
 ## 0.1.0-beta.4 — 2026-12-27
 
 * **Fixed: a sequence restart was miscounted as hundreds of duplicates in the replay audit.** The

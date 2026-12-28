@@ -22,17 +22,26 @@ class ReorderBuffer:
     has no dependency on pydivert or NFQUEUE.
     """
 
-    def __init__(self, deadline_s: float = 0.05, max_held: int = 64, copy=None):
+    # EXPERIMENTAL fill: cap how many consecutive lost slots we synthesise a stand-in for.
+    # Papering over more than a short burst of genuine loss with stale frames is pointless.
+    FILL_MAX_RUN = 8
+
+    def __init__(self, deadline_s: float = 0.05, max_held: int = 64, copy=None, fill=None):
         self.deadline = deadline_s
         self.max_held = max_held
         # A held packet must survive the capture layer reusing its receive buffer before we
         # re-inject it, so copy items when buffering them (identity copy if none is given).
         self._copy = copy if copy is not None else (lambda item: item)
+        # EXPERIMENTAL. fill(template_item, unwrapped_seq) -> stand-in item (or None). When set,
+        # a genuinely lost slot is filled with a synthesised stand-in instead of left as a gap.
+        self._fill = fill
         self.next: Optional[int] = None          # next sequence to deliver to the game
         self.held: dict[int, tuple] = {}         # seq -> (item, arrival_time)
         self.repaired = 0                        # out-of-order packets re-sequenced and delivered
         self.lost = 0                            # sequence slots given up on at the deadline
+        self.filled = 0                          # lost slots a stand-in was synthesised for (experimental)
         self.dup = 0                             # duplicates / already-delivered sequences dropped
+        self._last = None                        # last item delivered to the game (fill template)
         self.max_hold_ms = 0.0                   # worst delay a held packet incurred
         self._hold_sum = 0.0
         self._hold_n = 0
@@ -45,6 +54,7 @@ class ReorderBuffer:
         self._hold_n += 1
         self.repaired += 1
         out.append(item)
+        self._last = item
 
     def _drain(self, now: float, out: list):
         while self.next in self.held:
@@ -56,12 +66,14 @@ class ReorderBuffer:
         if self.next is None or seq < self.next - REORDER_WINDOW:
             self.held.clear()                    # first packet, or a restart/reconnect
             self.next = seq + 1
+            self._last = item
             return [item]
         if seq < self.next or seq in self.held:
             self.dup += 1                        # already delivered, or a duplicate still waiting
             return []
         if seq == self.next:
             out = [item]
+            self._last = item
             self.next += 1
             self._drain(now, out)
             return out
@@ -79,7 +91,17 @@ class ReorderBuffer:
             _, t = self.held[lo]
             if not force and now - t < self.deadline and len(self.held) <= self.max_held:
                 break
-            self.lost += max(0, lo - self.next)  # the slots we never filled are true losses
+            gap = max(0, lo - self.next)
+            self.lost += gap                     # the slots we never filled are true losses
+            # EXPERIMENTAL: synthesise a stand-in for each lost slot (short runs only) so the
+            # game still gets ~54/s, instead of a gap. Stale frames, and purely on our own
+            # inbound stream — nothing is sent to anyone. Fills go before the packet after the gap.
+            if self._fill is not None and self._last is not None and 0 < gap <= self.FILL_MAX_RUN:
+                for missing in range(self.next, lo):
+                    synth = self._fill(self._last, missing)
+                    if synth is not None:
+                        out.append(synth)
+                        self.filled += 1
             self.next = lo
             self._deliver_held(lo, now, out)
             self.next += 1

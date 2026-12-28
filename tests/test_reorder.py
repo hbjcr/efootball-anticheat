@@ -44,6 +44,34 @@ class ReorderBufferTests(unittest.TestCase):
         self.assertEqual(b.lost, 1)            # slot 2 is a true loss
         self.assertEqual(b.repaired, 2)        # 3 and 4 delivered from the buffer
 
+    def test_fill_synthesises_a_standin_for_a_lost_slot(self):
+        # EXPERIMENTAL: with a fill callback, a lost slot is filled from the last delivered item.
+        b = ReorderBuffer(deadline_s=0.05, fill=lambda template, seq: ("fill", template, seq))
+        out = []
+        out += b.offer(0, "pkt0", 0.0)
+        out += b.offer(1, "pkt1", 0.018)
+        out += b.offer(3, "pkt3", 0.036)         # gap at 2
+        out += b.expire(0.2)                      # 2 never came → fill it from last delivered (pkt1)
+        self.assertEqual(out, ["pkt0", "pkt1", ("fill", "pkt1", 2), "pkt3"])
+        self.assertEqual(b.lost, 1)               # still counted as a true loss
+        self.assertEqual(b.filled, 1)             # and one stand-in synthesised
+
+    def test_fill_is_capped_for_long_loss_runs(self):
+        # A big gap is real loss too large to paper over — fill at most FILL_MAX_RUN, or none.
+        b = ReorderBuffer(deadline_s=0.05, fill=lambda template, seq: ("fill", seq))
+        b.offer(0, "pkt0", 0.0)
+        b.offer(ReorderBuffer.FILL_MAX_RUN + 5, "far", 0.2)  # gap far bigger than the cap → held
+        out = b.expire(0.3)                       # past deadline
+        self.assertEqual(b.filled, 0)             # too big to paper over — left as a gap
+        self.assertEqual(out, ["far"])
+
+    def test_no_fill_without_a_callback(self):
+        b = ReorderBuffer(deadline_s=0.05)        # fill not set → behaves exactly as before
+        b.offer(0, 0, 0.0); b.offer(1, 1, 0.018); b.offer(3, 3, 0.036)
+        out = b.expire(0.2)
+        self.assertEqual(out, [3])                # gap at 2 skipped, nothing synthesised
+        self.assertEqual((b.lost, b.filled), (1, 0))
+
     def test_duplicate_is_dropped(self):
         b = ReorderBuffer()
         out, _ = feed(b, [0, 1, 1, 2])

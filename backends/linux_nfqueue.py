@@ -14,8 +14,11 @@ def run(args, classifier):
     if getattr(args, "repair_reorder", False):
         # NFQUEUE requires a synchronous verdict per packet, so it can't hold and re-sequence
         # the way WinDivert can. Reorder repair is Windows-only for now.
-        logging.warning("--repair-reorder is not supported on the Linux NFQUEUE backend yet; continuing without it (reordered packets are dropped as usual).")
+        logging.warning("--repair is not supported on the Linux NFQUEUE backend yet; continuing without it (reordered packets are dropped as usual).")
         args.repair_reorder = False
+    if getattr(args, "fill_gaps", False):
+        logging.warning("--fill-gaps needs --repair, which the Linux NFQUEUE backend does not support yet; continuing without it.")
+        args.fill_gaps = False
     try:
         from netfilterqueue import NetfilterQueue
     except ImportError as e:
