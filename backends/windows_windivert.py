@@ -90,13 +90,6 @@ def run(args, classifier):
         "chk / blk / psd = inbound packets checked / blocked as anomalies / flagged but allowed through; "
         "rl = outbound packets trimmed by the limiter; lim = outbound limiter on/off; [MON] = monitor-only."
     )
-    if repair:
-        logging.info(
-            "Reorder repair on: inbound game packets are re-sequenced instead of dropped. In the status line "
-            "seq / skip / dly replace blk/psd/rl — seq = packets re-sequenced into order, skip = gaps skipped "
-            "after the %d ms deadline, dly = worst added delay so far.",
-            int(deadline * 1000),
-        )
     try:
         with pydivert.WinDivert(expression, priority=PRIORITY) as divert:
             logging.info("Driver attached. Watching UDP traffic for eFootball matches.")
@@ -122,34 +115,22 @@ def run(args, classifier):
                         # tx reports what actually left the wire: attempts in the
                         # completed window minus what the limiter dropped in it.
                         sent = max(0, outbound - outbound_dropped.get(status_window - 1, 0))
-                        lim = "ON" if getattr(args, "limit_outbound", False) else "OFF"
-                        if repair:
-                            rep = sum(b.repaired for b in buffers.values())
-                            lost = sum(b.lost for b in buffers.values())
-                            worst = max((b.max_hold_ms for b in buffers.values()), default=0.0)
-                            logging.info(
-                                "lim=%s | rx %d/%d cln %d/%d | tx %d/%d | chk %d seq %d skip %d dly %.0fms",
-                                lim, received, GAME_RATE, clean, GAME_RATE, sent, GAME_RATE,
-                                processed, rep, lost, worst,
-                                extra={"status": True},
-                            )
-                        else:
-                            logging.info(
-                                "%slim=%s | rx %d/%d cln %d/%d | tx %d/%d | chk %d blk %d psd %d rl %d",
-                                "[MON] " if args.monitor_only else "",
-                                lim,
-                                received,
-                                GAME_RATE,
-                                clean,
-                                GAME_RATE,
-                                sent,
-                                GAME_RATE,
-                                processed,
-                                blocked,
-                                allowed,
-                                rate_limited,
-                                extra={"status": True},
-                            )
+                        logging.info(
+                            "%slim=%s | rx %d/%d cln %d/%d | tx %d/%d | chk %d blk %d psd %d rl %d",
+                            "[MON] " if args.monitor_only else "",
+                            "ON" if getattr(args, "limit_outbound", False) else "OFF",
+                            received,
+                            GAME_RATE,
+                            clean,
+                            GAME_RATE,
+                            sent,
+                            GAME_RATE,
+                            processed,
+                            blocked,
+                            allowed,
+                            rate_limited,
+                            extra={"status": True},
+                        )
                     if decision.rate_limited:
                         budget = engine.outbound_budget()
                         window = engine.rate.window(now)
