@@ -56,6 +56,8 @@ def run(args, classifier):
     arrival = _arrival_clock()
     processed = blocked = allowed = rate_limited = 0
     last_status_window = None
+    last_summary_window = None   # for the periodic scroll summary while inspecting
+    SUMMARY_EVERY = 60           # seconds between scroll summaries
     last_rate_limit_log_window = None
     outbound_dropped = {}   # window -> outbound game packets the limiter actually dropped
     detected = Counter()    # inbound anomalies seen, by type — independent of block/repair mode
@@ -150,6 +152,13 @@ def run(args, classifier):
                                 rate_limited,
                                 extra={"status": True},
                             )
+                        # A scrolling heartbeat so the log file (where the in-place
+                        # status line does not persist) shows processing is ongoing.
+                        if last_summary_window is None:
+                            last_summary_window = status_window
+                        elif status_window - last_summary_window >= SUMMARY_EVERY:
+                            last_summary_window = status_window
+                            logging.info("inspecting — %s", totals())
                     if decision.rate_limited:
                         budget = engine.outbound_budget()
                         window = engine.rate.window(now)

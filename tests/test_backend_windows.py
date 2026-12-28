@@ -203,6 +203,13 @@ class WindowsBackendTests(unittest.TestCase):
         self.assertTrue(any("detecting inbound HOLD" in l for l in logs.output))
         self.assertTrue(any("Session totals" in l and "detected HOLD" in l for l in logs.output))
 
+    def test_periodic_summary_scrolls_while_inspecting(self):
+        pkts = self.activated([100])
+        pkts.append(packet(1 + 100 / 54 + 61.0, p2p(101)))   # ~61 s later → crosses the 60 s mark
+        with self.assertLogs(level="INFO") as logs:
+            run(pkts, repair_reorder=False)
+        self.assertTrue(any("inspecting — checked" in l for l in logs.output))
+
     def test_slip_and_duplicate_can_be_selected(self):
         packets = self.stream(p2p)
         self.assertEqual(run(packets, block={"SLIP"}), [packets[-1]])
