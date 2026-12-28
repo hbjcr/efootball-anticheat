@@ -18,6 +18,7 @@ class MatchSessionTracker:
         self.p2p_recent = {}
         self.e660 = {}
         self.cs_active = set()
+        self.cs_counts = {}
         self.last_game = {}
 
     @staticmethod
@@ -59,9 +60,17 @@ class MatchSessionTracker:
                         logging.info("eFootball peer-to-peer match detected (100 inbound game packets seen); inspecting game packets now.")
             return "p2p" if flow in self.p2p_active else None
         if sig == b'\xf1\x88' and inbound and len(payload) >= 11:
-            if flow in self.cs_active:
-                self.last_game[flow] = now
-                return "client-server"
+            self.last_game[flow] = now
+            if flow not in self.cs_active:
+                # Fallback: the handshake path above arms instantly at kickoff, but if the tool
+                # was started mid-match the E660->F088 is already gone. Arm on sustained game
+                # packets instead, the same way p2p does, so joining late still works.
+                count = self.cs_counts.get(flow, 0) + 1
+                self.cs_counts[flow] = count
+                if count >= 100:
+                    self.cs_active.add(flow)
+                    logging.info("eFootball client-server match detected (100 inbound game packets seen; joined mid-match, no handshake needed); inspecting game packets now.")
+            return "client-server" if flow in self.cs_active else None
         return None
 
     def expire(self, now=None):
@@ -74,6 +83,7 @@ class MatchSessionTracker:
                 self.p2p_active.discard(flow)
                 self.cs_active.discard(flow)
                 self.p2p_counts.pop(flow, None)
+                self.cs_counts.pop(flow, None)
                 self.last_game.pop(flow, None)
                 expired.append(flow)
                 if was_p2p:

@@ -35,6 +35,14 @@ class MatchSessionTests(unittest.TestCase):
         self.s.observe(cs(b'\xf0\x88'), True, self.inflow, 3.0)
         self.assertIsNone(self.s.observe(cs(b'\xf1\x88'), True, self.inflow, 3.1))
 
+    def test_client_server_activates_mid_match_without_handshake(self):
+        # Joining after kickoff (no E660/F088 seen), the way the monitor already works:
+        # arm on sustained game packets like p2p does.
+        for i in range(99):
+            self.assertIsNone(self.s.observe(cs(b'\xf1\x88'), True, self.inflow, i * .018))
+        self.assertEqual(self.s.observe(cs(b'\xf1\x88'), True, self.inflow, 1.8), "client-server")
+        self.assertIn(self.inflow, self.s.cs_active)
+
     def test_timeout_resets_active_p2p_session(self):
         for i in range(100):
             self.s.observe(p2p(), True, self.flow, i * .01)
