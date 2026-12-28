@@ -72,14 +72,12 @@ def run(args, classifier):
         except Exception:
             logging.exception("Error while processing a packet; letting it through unchanged."); packet.accept()
 
-    logging.info(
-        "eFootball anti-cheat v%s starting on Linux NFQUEUE %d. Blocking these inbound anomaly types: %s | outbound limiter: %s | monitor-only mode (watch and report, drop nothing): %s",
-        __version__,
-        args.queue_num,
-        ", ".join(sorted(args.block_types)),
-        "on" if getattr(args, "limit_outbound", False) else "off",
-        "on" if args.monitor_only else "off",
-    )
+    blocking = "all types" if len(args.block_types) >= 7 else ", ".join(sorted(args.block_types))
+    extras = ""
+    if getattr(args, "limit_outbound", False): extras += " · limiter on"
+    if args.monitor_only: extras += " · monitor-only (nothing dropped)"
+    logging.info("eFootball anti-cheat v%s · Linux NFQUEUE %d · blocking %s%s · watching for matches",
+                 __version__, args.queue_num, blocking, extras)
     q.bind(args.queue_num, handle)
     try: q.run()
     finally: q.unbind()

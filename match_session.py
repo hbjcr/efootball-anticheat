@@ -41,7 +41,7 @@ class MatchSessionTracker:
             if sent is not None and 0 <= now - sent <= 15:
                 self.cs_active.add(flow)
                 self.last_game[flow] = now
-                logging.info("eFootball client-server match detected (relay handshake seen); inspecting game packets now.")
+                logging.info("client-server match detected (handshake) — inspecting")
             return None
         if sig == b'\x00\x00' and inbound and len(payload) >= 6:
             self.last_game[flow] = now
@@ -55,9 +55,9 @@ class MatchSessionTracker:
                     self.p2p_active.add(flow)
                     self.p2p_recent.pop(flow, None)
                     if resuming:
-                        logging.info("eFootball peer-to-peer match resumed after a brief drop; inspecting game packets again.")
+                        logging.info("peer-to-peer match resumed after a brief drop — inspecting")
                     else:
-                        logging.info("eFootball peer-to-peer match detected (100 inbound game packets seen); inspecting game packets now.")
+                        logging.info("peer-to-peer match detected — inspecting")
             return "p2p" if flow in self.p2p_active else None
         if sig == b'\xf1\x88' and inbound and len(payload) >= 11:
             self.last_game[flow] = now
@@ -69,7 +69,7 @@ class MatchSessionTracker:
                 self.cs_counts[flow] = count
                 if count >= 100:
                     self.cs_active.add(flow)
-                    logging.info("eFootball client-server match detected (100 inbound game packets seen; joined mid-match, no handshake needed); inspecting game packets now.")
+                    logging.info("client-server match detected (joined mid-match) — inspecting")
             return "client-server" if flow in self.cs_active else None
         return None
 
@@ -89,7 +89,7 @@ class MatchSessionTracker:
                 if was_p2p:
                     self.p2p_recent[flow] = last   # let a reconnect resume without re-warming up
                 if was_active:
-                    logging.info("Match data stopped for 3 s; session ended — inspection pauses until the next match.")
+                    logging.info("match ended (data stopped 3s) — paused until next match")
                 else:
                     logging.debug("Unconfirmed flow idle for 3 s; temporary state cleared.")
         # Forget flows that dropped too long ago to count as the same match resuming.

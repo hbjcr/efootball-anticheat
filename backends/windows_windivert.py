@@ -70,44 +70,31 @@ def run(args, classifier):
             return pkt
 
     def totals():
-        base = (
-            f"inbound game packets checked {processed}, "
-            f"anomalies blocked {blocked}, "
-            f"flagged but allowed through {allowed}, "
-            f"outbound packets trimmed by the limiter {rate_limited}"
-        )
+        base = f"checked {processed} · blocked {blocked} · passed {allowed} · limiter-trimmed {rate_limited}"
         if repair and buffers:
             rep = sum(b.repaired for b in buffers.values())
             lost = sum(b.lost for b in buffers.values())
             dup = sum(b.dup for b in buffers.values())
             worst = max(b.max_hold_ms for b in buffers.values())
-            base += (f"; reorder repair — packets re-sequenced {rep}, gaps skipped {lost}, "
-                     f"duplicates dropped {dup}, worst added delay {worst:.0f} ms")
+            base += f" · reorder: re-sequenced {rep} · gaps skipped {lost} · dups {dup} · worst delay {worst:.0f}ms"
         return base
 
-    logging.info("eFootball anti-cheat v%s starting on WinDivert. Capture filter %r, driver priority %d.", __version__, expression, PRIORITY)
-    logging.info(
-        "Blocking these inbound anomaly types: %s | outbound limiter: %s | monitor-only mode (watch and report, drop nothing): %s",
-        ", ".join(sorted(args.block_types)),
-        "on" if getattr(args, "limit_outbound", False) else "off",
-        "on" if args.monitor_only else "off",
-    )
-    logging.info(
-        "Live status key: rx = inbound game packets per second, cln = clean inbound per second, "
-        "tx = outbound packets actually sent per second (each shown out of the 54 per second a match expects); "
-        "chk / blk / psd = inbound packets checked / blocked as anomalies / flagged but allowed through; "
-        "rl = outbound packets trimmed by the limiter; lim = outbound limiter on/off; [MON] = monitor-only."
-    )
+    blocking = "all types" if len(args.block_types) >= 7 else ", ".join(sorted(args.block_types))
+    extras = ""
+    if getattr(args, "limit_outbound", False): extras += " · limiter on"
+    if args.monitor_only: extras += " · monitor-only (nothing dropped)"
+    if repair: extras += " · reorder repair on"
+    logging.info("eFootball anti-cheat v%s · WinDivert · blocking %s%s · watching for matches",
+                 __version__, blocking, extras)
     if repair:
-        logging.info(
-            "Reorder repair on: inbound game packets are re-sequenced instead of dropped. In the status line "
-            "seq / skip / dly replace blk/psd/rl — seq = packets re-sequenced into order, skip = gaps skipped "
-            "after the %d ms deadline, dly = worst added delay so far.",
-            int(deadline * 1000),
-        )
+        logging.info("key — rx/cln inbound recv/clean · tx outbound sent (each /54 a sec) · "
+                     "chk checked · seq re-sequenced · skip gaps skipped · dly worst added delay ms")
+    else:
+        logging.info("key — rx/cln inbound recv/clean · tx outbound sent (each /54 a sec) · "
+                     "chk/blk/psd checked/blocked/passed · rl limiter-trimmed · lim limiter")
+    logging.debug("WinDivert capture filter %r, driver priority %d", expression, PRIORITY)
     try:
         with pydivert.WinDivert(expression, priority=PRIORITY) as divert:
-            logging.info("Driver attached. Watching UDP traffic for eFootball matches.")
             for packet in divert:
                 try:
                     if packet.udp is None:
@@ -165,7 +152,7 @@ def run(args, classifier):
                             allowed += 1
                             if window != last_rate_limit_log_window:
                                 last_rate_limit_log_window = window
-                                logging.warning(
+                                logging.debug(
                                     "Outbound limiter (monitor-only, nothing dropped): this second your send rate reached the inbound budget of %d packets/s, where it would begin trimming.",
                                     budget,
                                 )
@@ -176,7 +163,7 @@ def run(args, classifier):
                             outbound_dropped = {w: c for w, c in outbound_dropped.items() if w >= window - 1}
                             if window != last_rate_limit_log_window:
                                 last_rate_limit_log_window = window
-                                logging.warning(
+                                logging.debug(
                                     "Outbound limiter active: this second your send rate hit the inbound budget of %d packets/s, so extra outbound packets are being dropped (running total is 'rl' in the status line).",
                                     budget,
                                 )
@@ -205,7 +192,7 @@ def run(args, classifier):
                         divert.send(packet)
                     elif args.monitor_only:
                         allowed += 1
-                        logging.warning(
+                        logging.debug(
                             "Detected inbound anomaly (monitor-only, allowed through): %s",
                             decision.describe(),
                         )
@@ -213,10 +200,10 @@ def run(args, classifier):
                     elif decision.drop:
                         blocked += 1
                         label = _block_label(getattr(decision.result, "anomaly_type", None))
-                        logging.warning("Blocked inbound %s anomaly: %s", label, decision.describe())
+                        logging.debug("Blocked inbound %s anomaly: %s", label, decision.describe())
                     else:
                         allowed += 1
-                        logging.warning("Allowed through (drop-limit reached — not dropping too many in a row): %s", decision.describe())
+                        logging.debug("Allowed through (drop-limit reached — not dropping too many in a row): %s", decision.describe())
                         divert.send(packet)
                 except Exception:
                     logging.exception("Error while processing a packet; letting it through unchanged.")

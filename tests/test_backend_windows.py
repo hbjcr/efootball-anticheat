@@ -66,11 +66,11 @@ class WindowsBackendTests(unittest.TestCase):
 
     def test_p2p_hold_is_dropped_and_logged(self):
         packets = self.stream(p2p)
-        with self.assertLogs(level="WARNING") as logs:
+        with self.assertLogs(level="DEBUG") as logs:   # per-block detail is debug-only now
             dropped = run(packets)
         self.assertEqual(len(dropped), 1)
         self.assertIs(dropped[0], packets[-1])
-        self.assertIn("Blocked inbound HOLD anomaly", logs.records[0].getMessage())
+        self.assertTrue(any("Blocked inbound HOLD anomaly" in r.getMessage() for r in logs.records))
 
     def test_client_server_activates_and_drops(self):
         handshake = [packet(0.5, b"\xe6\x60" + bytes(20), inbound=False),
@@ -141,7 +141,7 @@ class WindowsBackendTests(unittest.TestCase):
 
     def test_totals_are_logged_on_exit(self):
         with self.assertLogs(level="INFO") as logs: run(self.stream(p2p))
-        self.assertIn("Session totals — inbound game packets checked 52, anomalies blocked 1", logs.output[-1])
+        self.assertIn("Session totals — checked 52 · blocked 1", logs.output[-1])
 
     def test_opens_at_highest_windivert_priority(self):
         run([])
