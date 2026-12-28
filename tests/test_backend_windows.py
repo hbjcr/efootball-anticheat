@@ -162,6 +162,17 @@ class WindowsBackendTests(unittest.TestCase):
         self.assertEqual(dropped, [])
         self.assertEqual(_game_sends(min_seq=100), [100, 101, 102, 103, 104])
 
+    def test_repair_status_line_shows_resequence_fields_and_fits(self):
+        pkts = self.activated([100, 101, 103, 102] + list(range(104, 400)))
+        with self.assertLogs(level="INFO") as logs:
+            run(pkts, repair_reorder=True)
+        status = [line for line in logs.output if " | rx " in line]
+        self.assertTrue(status)
+        self.assertTrue(any(" seq " in l and " skip " in l and "dly" in l for l in status))
+        self.assertFalse(any(" blk " in l for l in status))          # drop tail replaced
+        for line in status:
+            self.assertLessEqual(len(line.split(":", 2)[2]), 79, line)  # 80-col console safe
+
     def test_without_repair_the_reorder_is_dropped(self):
         dropped = run(self.activated([100, 101, 103, 102, 104]), repair_reorder=False)
         self.assertEqual([_seq(p) for p in dropped], [102])
