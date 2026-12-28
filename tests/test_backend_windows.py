@@ -28,7 +28,8 @@ def cs(seq):
     return b"\xf1\x88" + bytes(7) + raw.to_bytes(2, "big") + bytes(13)
 
 def run(packets, monitor_only=False, block=ALL, max_drop_run=0, limit_outbound=False,
-        repair_reorder=False, repair_deadline_ms=50, fill_gaps=False):
+        repair_reorder=False, repair_deadline_ms=50, fill_gaps=False,
+        smooth=False, smooth_depth_ms=37):
     sent, clock = [], [0.0]
     priorities.clear()
     class Divert:
@@ -46,7 +47,7 @@ def run(packets, monitor_only=False, block=ALL, max_drop_run=0, limit_outbound=F
     args = types.SimpleNamespace(filter=None, block_types=block, monitor_only=monitor_only,
                                  max_drop_run=max_drop_run, limit_outbound=limit_outbound,
                                  repair_reorder=repair_reorder, repair_deadline_ms=repair_deadline_ms,
-                                 fill_gaps=fill_gaps)
+                                 fill_gaps=fill_gaps, smooth=smooth, smooth_depth_ms=smooth_depth_ms)
     with mock.patch.dict(sys.modules, {"pydivert": types.SimpleNamespace(WinDivert=Divert)}), \
          mock.patch("time.perf_counter", lambda: clock[0]):
         windows_windivert.run(args, None)
@@ -188,6 +189,21 @@ class WindowsBackendTests(unittest.TestCase):
         self.assertIn(103, delivered)
         self.assertIn(104, delivered)
         self.assertNotIn(102, delivered)                         # the lost slot stays lost
+
+    def test_smooth_paces_out_a_catch_up_burst_and_keeps_order(self):
+        pkts = [packet(1 + i / 54, p2p(i)) for i in range(100)]
+        t = 1 + 99 / 54
+        pkts.append(packet(t + 0.001, p2p(100)))      # a 3-packet catch-up burst
+        pkts.append(packet(t + 0.002, p2p(101)))      # arriving bunched
+        pkts.append(packet(t + 0.003, p2p(102)))
+        for k in range(103, 112):                     # trailing packets so paced releases fire
+            pkts.append(packet(t + 0.06 + (k - 103) / 54, p2p(k)))
+        with self.assertLogs(level="INFO") as logs:
+            run(pkts, repair_reorder=True, smooth=True)
+        self.assertTrue(any("Session totals" in l and "smoothed: paced" in l for l in logs.output))
+        delivered = _game_sends(min_seq=100)
+        self.assertEqual(delivered, sorted(delivered))   # still in order, nothing dropped
+        self.assertIn(101, delivered)
 
     def test_micro_stall_is_reported_in_totals(self):
         # 100 clean activation packets, then one 45 ms late (a stall the SLIP/HOLD thresholds miss),

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.0-beta.6 — 2026-12-28
+
+* **New: sync-disruption (micro-stall) detection.** The per-packet SLIP (≥40 ms deviation) and HOLD
+  (>70 ms) rules miss the most common timing manipulation — a stream held and released in small
+  bursts, whose gaps mostly sit in the 28–58 ms band under both thresholds. A new `JitterMonitor`
+  counts these and how many are followed by a catch-up burst (the buffered-stream signature), and
+  reports it in the totals/heartbeat: `sync: 11273 micro-stalls (20% of inbound, 58% with
+  catch-up)`. Detection only; runs in every mode. On session_3 this surfaced 20% of inbound delayed
+  where the old output showed only `detected HOLD 26`.
+* **New `--smooth` (EXPERIMENTAL, needs `--repair`): playout / de-jitter buffer.** Releases inbound
+  packets to the game on an even ~18.5 ms cadence, spreading catch-up bursts out instead of
+  forwarding them bunched. Real packets, in order, nothing invented or dropped; added latency bounded
+  by `--smooth-depth-ms` (default 37). On a real manipulated capture it took 16%-bunched/20%-late
+  gaps down to 0.5%/0.8% — but held ~96% of packets up to the 37 ms cap, i.e. a lot of standing
+  latency. Off by default and flagged experimental: it may trade stutter for felt input lag or fight
+  the game's own netcode. Totals report `smoothed: paced N · worst pacing delay Xms`.
+
 ## 0.1.0-beta.5 — 2026-12-28
 
 * **`--repair-reorder` renamed to `--repair`.** The old spelling is removed (it undersold what the

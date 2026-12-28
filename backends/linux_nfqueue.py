@@ -19,6 +19,9 @@ def run(args, classifier):
     if getattr(args, "fill_gaps", False):
         logging.warning("--fill-gaps needs --repair, which the Linux NFQUEUE backend does not support yet; continuing without it.")
         args.fill_gaps = False
+    if getattr(args, "smooth", False):
+        logging.warning("--smooth needs --repair, which the Linux NFQUEUE backend does not support yet; continuing without it.")
+        args.smooth = False
     try:
         from netfilterqueue import NetfilterQueue
     except ImportError as e:

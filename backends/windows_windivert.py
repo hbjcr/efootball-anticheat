@@ -4,7 +4,7 @@ import ctypes
 import logging
 import time
 from collections import Counter
-from engine import GAME_RATE, Engine, JitterMonitor, ReorderBuffer
+from engine import GAME_RATE, Engine, JitterMonitor, ReorderBuffer, SmoothBuffer
 
 DEFAULT_FILTER = "udp"
 PRIORITY = 30000
@@ -66,8 +66,23 @@ def run(args, classifier):
     repair = getattr(args, "repair_reorder", False) and not args.monitor_only
     deadline = getattr(args, "repair_deadline_ms", 50) / 1000.0
     fill_gaps = getattr(args, "fill_gaps", False) and repair   # EXPERIMENTAL
+    smooth = getattr(args, "smooth", False) and repair         # EXPERIMENTAL playout buffer
+    smooth_depth = getattr(args, "smooth_depth_ms", 37)
     buffers = {}            # inbound flow -> ReorderBuffer, when --repair is on
+    smoothers = {}          # inbound flow -> SmoothBuffer, when --smooth is on
     jitter = {}             # inbound flow -> JitterMonitor (detection only, every mode)
+
+    def _deliver(flow, pkts, now):
+        # Final hop to the game. With --smooth, pace the packets out on an even cadence;
+        # otherwise send them straight through.
+        if not smooth:
+            for p in pkts:
+                divert.send(p)
+            return
+        sb = smoothers.get(flow) or smoothers.setdefault(flow, SmoothBuffer(max_hold_ms=smooth_depth))
+        for p in pkts:
+            for q in sb.offer(p, now):
+                divert.send(q)
 
     def _hold_copy(pkt):
         # Copy a held packet's bytes so pydivert reusing its receive buffer on the next recv
@@ -109,6 +124,10 @@ def run(args, classifier):
             base += f" · reorder: re-sequenced {rep} · gaps skipped {lost} · dups {dup} · worst delay {worst:.0f}ms"
             if fill_gaps:
                 base += f" · gaps filled {sum(b.filled for b in buffers.values())} (experimental)"
+        if smooth and smoothers:
+            paced = sum(s.paced for s in smoothers.values())
+            worst = max(s.max_hold_ms for s in smoothers.values())
+            base += f" · smoothed: paced {paced} · worst pacing delay {worst:.0f}ms (experimental)"
         if detected:
             base += " · detected " + ", ".join(f"{k} {v}" for k, v in detected.most_common())
         stalls = sum(j.stalls for j in jitter.values())
@@ -125,6 +144,7 @@ def run(args, classifier):
     if args.monitor_only: extras += " · monitor-only (nothing dropped)"
     if repair: extras += " · repair on (anomalies delivered in order, not dropped)"
     if fill_gaps: extras += " · EXPERIMENTAL fill-gaps on (lost slots get a synthesised stand-in)"
+    if smooth: extras += " · EXPERIMENTAL smooth on (catch-up bursts paced out to an even cadence)"
     logging.info("eFootball anti-cheat v%s · WinDivert · blocking %s%s · watching for matches",
                  __version__, blocking, extras)
     if repair:
@@ -147,9 +167,12 @@ def run(args, classifier):
                     now = arrival(packet)
                     decision = engine.process(payload, inbound, flow, now)
                     if repair:          # flush any gaps that have waited past the deadline
-                        for buf in buffers.values():
-                            for held in buf.expire(now):
-                                divert.send(held)
+                        for flow_k, buf in buffers.items():
+                            _deliver(flow_k, buf.expire(now), now)
+                    if smooth:           # release any packets whose paced slot has arrived
+                        for flow_k, sb in smoothers.items():
+                            for q in sb.due(now):
+                                divert.send(q)
                     status_window = engine.rate.window(now)
                     if status_window is not None and status_window != last_status_window:
                         last_status_window = status_window
@@ -241,8 +264,7 @@ def run(args, classifier):
                                 fill=_fill_packet if fill_gaps else None)
                             logging.debug("repair: buffer created for inbound flow, re-sequencing on")
                         ready = buf.offer(decision.result.sequence, packet, now)
-                        for p in ready:
-                            divert.send(p)
+                        _deliver(flow, ready, now)
                         # Per-event detail (debug): log every flagged packet — so HOLD/SLIP/BURST,
                         # delivered in order, show up too, not just out-of-order reorders. Clean
                         # in-order packets stay silent to avoid a 54/s flood.

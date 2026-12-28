@@ -1,4 +1,5 @@
 """The per-packet decision, shared by the live backends and the capture replay."""
+from collections import deque
 from dataclasses import dataclass
 from typing import Optional
 
@@ -38,6 +39,60 @@ class JitterMonitor:
             else:
                 self._await_catchup = False
         self.last = now
+
+
+class SmoothBuffer:
+    """EXPERIMENTAL playout (de-jitter) buffer. Releases inbound packets to the game on an even
+    ~one-slot cadence, spreading a held-and-released catch-up burst back out instead of forwarding
+    it bunched. Added latency is bounded by max_hold_ms: a packet that would wait longer is let
+    through at once rather than held further, so the buffer can't run away. It delivers the real
+    packets in the order given — invents nothing, drops nothing. Trade-off: it adds a little baseline
+    latency to smooth the cadence, and cannot recover information the sender genuinely delayed.
+    """
+
+    def __init__(self, cadence_ms=SLOT_MS, max_hold_ms=2 * SLOT_MS):
+        self.cadence = cadence_ms / 1000.0
+        self.max_hold = max_hold_ms / 1000.0
+        self.queue = deque()        # (release_at, enqueued_at, item), in release order
+        self.next_release = None    # earliest time the next packet may go out
+        self.paced = 0              # packets held back to even out the cadence
+        self.passed = 0             # packets that needed no holding
+        self.max_hold_ms = 0.0      # worst hold actually applied
+
+    def offer(self, item, now):
+        """Accept an in-order packet; return the items due to go to the game now, in order."""
+        release_at = now if self.next_release is None or now >= self.next_release else self.next_release
+        self.queue.append((release_at, now, item))
+        if release_at - now > self.max_hold:
+            # Pacing has fallen more than the depth cap behind. Give up pacing and flush the whole
+            # backlog now, in order — never release this packet ahead of ones already queued.
+            self.next_release = now + self.cadence
+            return self._emit(now, flush=True)
+        self.next_release = release_at + self.cadence
+        return self._emit(now, flush=False)
+
+    def due(self, now):
+        """Return the items whose scheduled release time has arrived, in order."""
+        return self._emit(now, flush=False)
+
+    def _emit(self, now, flush):
+        out = []
+        while self.queue and (flush or self.queue[0][0] <= now):
+            _, enq, item = self.queue.popleft()
+            held = (now - enq) * 1000.0
+            if held > 0.5:
+                self.paced += 1
+                self.max_hold_ms = max(self.max_hold_ms, held)
+            else:
+                self.passed += 1
+            out.append(item)
+        return out
+
+    def drain(self):
+        """Flush everything still queued, in order (call on shutdown)."""
+        out = [item for _, _, item in self.queue]
+        self.queue.clear()
+        return out
 
 
 class ReorderBuffer:

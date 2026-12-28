@@ -5,7 +5,7 @@ import argparse, logging, logging.handlers, queue, shutil, sys, time
 from dataclasses import dataclass
 from typing import Optional
 
-__version__ = "0.1.0-beta.5"
+__version__ = "0.1.0-beta.6"
 
 SLOT_MS = 1000.0 / 54.0
 SLIP_MS = 40.0
@@ -182,6 +182,8 @@ def build_parser():
     p.add_argument('--repair', dest='repair_reorder', action='store_true', help='Repair inbound game packets instead of dropping anomalies: deliver hold/slip/burst/stall in order, re-sequence reordered packets, drop only true duplicates. Adds latency only around a real reorder gap (see --repair-deadline-ms). Windows only.')
     p.add_argument('--repair-deadline-ms', type=int, default=50, help='With --repair: how long to wait for a missing packet before skipping the gap. Default %(default)s.')
     p.add_argument('--fill-gaps', dest='fill_gaps', action='store_true', help='EXPERIMENTAL. With --repair: when a packet is genuinely lost (never arrives before the deadline), synthesise a stand-in for it from the last delivered packet so the game still receives ~54 packets/s, instead of leaving the gap. Only touches your own inbound stream to your own client; nothing is sent to anyone. Likely counterproductive (stale data vs the game\'s own extrapolation) — on to let you observe it.')
+    p.add_argument('--smooth', dest='smooth', action='store_true', help='EXPERIMENTAL. With --repair: a playout (de-jitter) buffer that releases inbound packets to the game on an even ~18.5ms cadence, spreading a held-and-released catch-up burst back out instead of forwarding it bunched. Delivers the real packets in order (invents nothing, drops nothing); added latency is bounded by --smooth-depth-ms. May help smoothness or may add felt lag / fight the game\'s own netcode — on to let you A/B it against plain --repair.')
+    p.add_argument('--smooth-depth-ms', type=int, default=37, help='With --smooth: most added latency (ms) the playout buffer may apply before it lets a packet through unpaced. Default %(default)s (~2 slots).')
     p.add_argument('--block-anomalies', default='all', help='Comma-separated anomaly types to drop: ' + ','.join(ANOMALY_TYPES) + '; default all. Use none to allow all.')
     p.add_argument('--max-drop-run', type=int, default=MAX_DROP_RUN, help='Optional cap on new-data packets dropped in a row; after it, packets pass until one is on time. Default %(default)s = no limit.')
     p.add_argument('--log-level', choices=('debug','info','warning','error'), default='info')
