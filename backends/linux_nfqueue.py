@@ -11,11 +11,6 @@ def _is_local(addr):
 
 def run(args, classifier):
     from anticheat import __version__
-    if getattr(args, "repair_reorder", False):
-        # NFQUEUE requires a synchronous verdict per packet, so it can't hold and re-sequence
-        # the way WinDivert can. Reorder repair is Windows-only for now.
-        logging.warning("--repair-reorder is not supported on the Linux NFQUEUE backend yet; continuing without it (reordered packets are dropped as usual).")
-        args.repair_reorder = False
     try:
         from netfilterqueue import NetfilterQueue
     except ImportError as e:

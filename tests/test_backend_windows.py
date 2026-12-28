@@ -13,7 +13,6 @@ ALL = set(ANOMALY_TYPES)
 PEER, LOCAL = "203.0.113.1", "10.0.0.30"
 
 priorities = []  # priority of each handle opened by the last run()
-sends = []       # packets re-injected by the last run(), in send order
 
 def packet(t, payload, inbound=True):
     src, dst = (PEER, LOCAL) if inbound else (LOCAL, PEER)
@@ -27,8 +26,7 @@ def cs(seq):
     raw = (0xFFFF - seq) ^ 0x113F
     return b"\xf1\x88" + bytes(7) + raw.to_bytes(2, "big") + bytes(13)
 
-def run(packets, monitor_only=False, block=ALL, max_drop_run=0, limit_outbound=False,
-        repair_reorder=False, repair_deadline_ms=50):
+def run(packets, monitor_only=False, block=ALL, max_drop_run=0, limit_outbound=False):
     sent, clock = [], [0.0]
     priorities.clear()
     class Divert:
@@ -44,19 +42,11 @@ def run(packets, monitor_only=False, block=ALL, max_drop_run=0, limit_outbound=F
                 yield p
         def send(self, p): sent.append(p)
     args = types.SimpleNamespace(filter=None, block_types=block, monitor_only=monitor_only,
-                                 max_drop_run=max_drop_run, limit_outbound=limit_outbound,
-                                 repair_reorder=repair_reorder, repair_deadline_ms=repair_deadline_ms)
+                                 max_drop_run=max_drop_run, limit_outbound=limit_outbound)
     with mock.patch.dict(sys.modules, {"pydivert": types.SimpleNamespace(WinDivert=Divert)}), \
          mock.patch("time.perf_counter", lambda: clock[0]):
         windows_windivert.run(args, None)
-    sends.clear(); sends.extend(sent)
     return [p for p in packets if not any(p is s for s in sent)]
-
-def _seq(p):
-    return int.from_bytes(p.payload[2:4], "big")
-
-def _game_sends(min_seq=0):
-    return [_seq(p) for p in sends if p.payload[:2] == b"\x00\x00" and _seq(p) >= min_seq]
 
 class WindowsBackendTests(unittest.TestCase):
     def stream(self, build, prefix=()):
@@ -146,36 +136,6 @@ class WindowsBackendTests(unittest.TestCase):
     def test_opens_at_highest_windivert_priority(self):
         run([])
         self.assertEqual(priorities, [30000])
-
-    def activated(self, extra):
-        """100 in-order packets to activate p2p, then packets for the given sequences."""
-        pkts = [packet(1 + i / 54, p2p(i)) for i in range(100)]
-        t = 1 + 100 / 54
-        for s in extra:
-            pkts.append(packet(t, p2p(s))); t += 1 / 54
-        return pkts
-
-    def test_repair_reorder_delivers_the_reordered_packet_in_sequence(self):
-        # 103 arrives before 102; with repair on, nothing is dropped and the game
-        # receives them in order.
-        dropped = run(self.activated([100, 101, 103, 102, 104]), repair_reorder=True)
-        self.assertEqual(dropped, [])
-        self.assertEqual(_game_sends(min_seq=100), [100, 101, 102, 103, 104])
-
-    def test_without_repair_the_reorder_is_dropped(self):
-        dropped = run(self.activated([100, 101, 103, 102, 104]), repair_reorder=False)
-        self.assertEqual([_seq(p) for p in dropped], [102])
-
-    def test_repair_skips_a_genuinely_missing_packet_after_the_deadline(self):
-        # 102 never arrives; 103 is held, then a packet 200 ms later trips the deadline flush.
-        pkts = self.activated([100, 101])
-        pkts.append(packet(1 + 102 / 54, p2p(103)))              # gap at 102 → hold 103
-        pkts.append(packet(1 + 102 / 54 + 0.2, p2p(104)))        # 200 ms later → flush the gap
-        run(pkts, repair_reorder=True, repair_deadline_ms=50)
-        delivered = _game_sends(min_seq=100)
-        self.assertIn(103, delivered)
-        self.assertIn(104, delivered)
-        self.assertNotIn(102, delivered)                         # the lost slot stays lost
 
     def test_slip_and_duplicate_can_be_selected(self):
         packets = self.stream(p2p)
