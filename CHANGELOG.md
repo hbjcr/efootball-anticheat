@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0-beta.3 — 2026-12-27
+
+* **Clearer console output.** All log and status lines reworded in plain, consistent terms
+  (inbound/outbound, checked/blocked/trimmed), with a one-time "Live status key" line that
+  explains the compact status fields (rx/cln/tx/chk/blk/psd/rl/lim). The outbound-limiter log
+  now states plainly that it engaged and is trimming to the inbound budget, dropping the
+  misleading `outbound=budget+1` snapshot that made it look like a steady overage.
+* **Fixed: `chk` ("inbound game packets checked") was double-counting.** It was also counting
+  outbound game packets, roughly doubling the figure and contradicting its label; it now counts
+  inbound only. Display only — detection and the outbound limiter are unchanged.
+
 ## 0.1.0-beta.2 — 2026-12-27
 
 * **`tx` now reflects what actually leaves the wire.** The outbound-per-second figure
