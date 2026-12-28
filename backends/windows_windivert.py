@@ -2,6 +2,7 @@
 import ctypes
 import logging
 import time
+from collections import Counter
 from engine import GAME_RATE, Engine, ReorderBuffer
 
 DEFAULT_FILTER = "udp"
@@ -57,6 +58,8 @@ def run(args, classifier):
     last_status_window = None
     last_rate_limit_log_window = None
     outbound_dropped = {}   # window -> outbound game packets the limiter actually dropped
+    detected = Counter()    # inbound anomalies seen, by type — independent of block/repair mode
+    seen_types = set()      # anomaly types already announced live, so each is noted once
     repair = getattr(args, "repair_reorder", False) and not args.monitor_only
     deadline = getattr(args, "repair_deadline_ms", 50) / 1000.0
     buffers = {}            # inbound flow -> ReorderBuffer, when --repair-reorder is on
@@ -77,13 +80,15 @@ def run(args, classifier):
             dup = sum(b.dup for b in buffers.values())
             worst = max(b.max_hold_ms for b in buffers.values())
             base += f" · reorder: re-sequenced {rep} · gaps skipped {lost} · dups {dup} · worst delay {worst:.0f}ms"
+        if detected:
+            base += " · detected " + ", ".join(f"{k} {v}" for k, v in detected.most_common())
         return base
 
     blocking = "all types" if len(args.block_types) >= 7 else ", ".join(sorted(args.block_types))
     extras = ""
     if getattr(args, "limit_outbound", False): extras += " · limiter on"
     if args.monitor_only: extras += " · monitor-only (nothing dropped)"
-    if repair: extras += " · reorder repair on"
+    if repair: extras += " · repair on (anomalies delivered in order, not dropped)"
     logging.info("eFootball anti-cheat v%s · WinDivert · blocking %s%s · watching for matches",
                  __version__, blocking, extras)
     if repair:
@@ -173,6 +178,14 @@ def run(args, classifier):
                         continue
                     if inbound:          # chk counts inbound game packets inspected, not outbound
                         processed += 1
+                    if inbound and decision.result is not None and decision.result.types:
+                        # Count what's being manipulated, by type, whether we then block, repair or
+                        # pass it. This is the "what got manipulated" view, shown live once per type.
+                        label = _block_label(getattr(decision.result, "anomaly_type", None))
+                        detected[label] += 1
+                        if label not in seen_types:
+                            seen_types.add(label)
+                            logging.info("detecting inbound %s anomalies", label)
                     if repair and inbound and decision.result is not None:
                         # Re-sequence instead of dropping: deliver inbound game packets to the
                         # game in order, holding out-of-order ones until the gap fills.

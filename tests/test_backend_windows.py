@@ -188,6 +188,21 @@ class WindowsBackendTests(unittest.TestCase):
         self.assertIn(104, delivered)
         self.assertNotIn(102, delivered)                         # the lost slot stays lost
 
+    def test_repair_delivers_a_hold_instead_of_dropping(self):
+        pkts = self.activated([100])
+        pkts.append(packet(1 + 100 / 54 + 0.30, p2p(101)))   # 300 ms gap → HOLD, in order
+        self.assertEqual([_seq(p) for p in run(pkts, repair_reorder=False)], [101])  # dropped by default
+        run(pkts, repair_reorder=True)
+        self.assertIn(101, _game_sends(min_seq=100))          # delivered by repair
+
+    def test_detected_anomaly_types_are_announced_and_totalled(self):
+        pkts = self.activated([100])
+        pkts.append(packet(1 + 100 / 54 + 0.30, p2p(101)))   # HOLD
+        with self.assertLogs(level="INFO") as logs:
+            run(pkts, repair_reorder=False)
+        self.assertTrue(any("detecting inbound HOLD" in l for l in logs.output))
+        self.assertTrue(any("Session totals" in l and "detected HOLD" in l for l in logs.output))
+
     def test_slip_and_duplicate_can_be_selected(self):
         packets = self.stream(p2p)
         self.assertEqual(run(packets, block={"SLIP"}), [packets[-1]])
