@@ -22,9 +22,12 @@ class ReorderBuffer:
     has no dependency on pydivert or NFQUEUE.
     """
 
-    def __init__(self, deadline_s: float = 0.05, max_held: int = 64):
+    def __init__(self, deadline_s: float = 0.05, max_held: int = 64, copy=None):
         self.deadline = deadline_s
         self.max_held = max_held
+        # A held packet must survive the capture layer reusing its receive buffer before we
+        # re-inject it, so copy items when buffering them (identity copy if none is given).
+        self._copy = copy if copy is not None else (lambda item: item)
         self.next: Optional[int] = None          # next sequence to deliver to the game
         self.held: dict[int, tuple] = {}         # seq -> (item, arrival_time)
         self.repaired = 0                        # out-of-order packets re-sequenced and delivered
@@ -62,7 +65,7 @@ class ReorderBuffer:
             self.next += 1
             self._drain(now, out)
             return out
-        self.held[seq] = (item, now)             # ahead of the gap — hold it
+        self.held[seq] = (self._copy(item), now)  # ahead of the gap — hold a copy
         if len(self.held) > self.max_held:
             return self.expire(now, force=True)
         return []

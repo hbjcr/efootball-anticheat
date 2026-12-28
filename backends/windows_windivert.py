@@ -61,6 +61,14 @@ def run(args, classifier):
     deadline = getattr(args, "repair_deadline_ms", 50) / 1000.0
     buffers = {}            # inbound flow -> ReorderBuffer, when --repair-reorder is on
 
+    def _hold_copy(pkt):
+        # Copy a held packet's bytes so pydivert reusing its receive buffer on the next recv
+        # can't corrupt it before we re-inject it. Falls back to the object if copy isn't possible.
+        try:
+            return pydivert.Packet(bytes(pkt.raw), pkt.interface, pkt.direction)
+        except Exception:
+            return pkt
+
     def totals():
         base = (
             f"inbound game packets checked {processed}, "
@@ -183,9 +191,15 @@ def run(args, classifier):
                         # game in order, holding out-of-order ones until the gap fills.
                         buf = buffers.get(flow)
                         if buf is None:
-                            buf = buffers[flow] = ReorderBuffer(deadline_s=deadline)
-                        for ready in buf.offer(decision.result.sequence, packet, now):
-                            divert.send(ready)
+                            buf = buffers[flow] = ReorderBuffer(deadline_s=deadline, copy=_hold_copy)
+                            logging.debug("repair: buffer created for inbound flow, re-sequencing on")
+                        ready = buf.offer(decision.result.sequence, packet, now)
+                        for p in ready:
+                            divert.send(p)
+                        if len(ready) != 1 or buf.held:   # log only the interesting (out-of-order) cases
+                            logging.debug("repair: seq %d delivered %d held %d (repaired %d lost %d dup %d)",
+                                          decision.result.sequence, len(ready), len(buf.held),
+                                          buf.repaired, buf.lost, buf.dup)
                         continue
                     if not decision.flagged:
                         divert.send(packet)
