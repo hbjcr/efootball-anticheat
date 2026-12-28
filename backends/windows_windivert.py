@@ -44,6 +44,7 @@ def _block_label(anomaly_type):
 
 
 def run(args, classifier):
+    from anticheat import __version__
     try:
         import pydivert
     except ImportError as e:
@@ -65,7 +66,7 @@ def run(args, classifier):
             f"outbound packets trimmed by the limiter {rate_limited}"
         )
 
-    logging.info("eFootball anti-cheat starting on WinDivert. Capture filter %r, driver priority %d.", expression, PRIORITY)
+    logging.info("eFootball anti-cheat v%s starting on WinDivert. Capture filter %r, driver priority %d.", __version__, expression, PRIORITY)
     logging.info(
         "Blocking these inbound anomaly types: %s | outbound limiter: %s | monitor-only mode (watch and report, drop nothing): %s",
         ", ".join(sorted(args.block_types)),

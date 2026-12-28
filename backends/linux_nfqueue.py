@@ -10,6 +10,7 @@ def _is_local(addr):
         return False
 
 def run(args, classifier):
+    from anticheat import __version__
     try:
         from netfilterqueue import NetfilterQueue
     except ImportError as e:
@@ -67,7 +68,8 @@ def run(args, classifier):
             logging.exception("Error while processing a packet; letting it through unchanged."); packet.accept()
 
     logging.info(
-        "eFootball anti-cheat starting on Linux NFQUEUE %d. Blocking these inbound anomaly types: %s | outbound limiter: %s | monitor-only mode (watch and report, drop nothing): %s",
+        "eFootball anti-cheat v%s starting on Linux NFQUEUE %d. Blocking these inbound anomaly types: %s | outbound limiter: %s | monitor-only mode (watch and report, drop nothing): %s",
+        __version__,
         args.queue_num,
         ", ".join(sorted(args.block_types)),
         "on" if getattr(args, "limit_outbound", False) else "off",
