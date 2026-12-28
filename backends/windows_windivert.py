@@ -223,10 +223,7 @@ def run(args, classifier):
                             allowed += 1
                             if window != last_rate_limit_log_window:
                                 last_rate_limit_log_window = window
-                                logging.debug(
-                                    "Outbound limiter (monitor-only, nothing dropped): this second your send rate reached the inbound budget of %d packets/s, where it would begin trimming.",
-                                    budget,
-                                )
+                                logging.debug("limiter: outbound at budget %d/s (monitor-only, nothing dropped)", budget)
                             divert.send(packet)
                         else:
                             rate_limited += 1
@@ -234,10 +231,7 @@ def run(args, classifier):
                             outbound_dropped = {w: c for w, c in outbound_dropped.items() if w >= window - 1}
                             if window != last_rate_limit_log_window:
                                 last_rate_limit_log_window = window
-                                logging.debug(
-                                    "Outbound limiter active: this second your send rate hit the inbound budget of %d packets/s, so extra outbound packets are being dropped (running total is 'rl' in the status line).",
-                                    budget,
-                                )
+                                logging.debug("limiter: outbound trimmed to budget %d/s (running total 'rl')", budget)
                         continue
                     if decision.mode is None:
                         divert.send(packet)
