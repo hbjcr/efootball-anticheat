@@ -5,6 +5,40 @@ from typing import Optional
 from anticheat import SlipClassifier, SlipResult, REORDER_WINDOW
 from match_session import MatchSessionTracker
 
+SLOT_MS = 1000.0 / 54.0   # one game-packet interval at 54/s
+
+
+class JitterMonitor:
+    """Detection only: counts the small inbound timing stalls the SLIP (>=40ms deviation)
+    and HOLD (>70ms) thresholds miss — the 1.5x-slot-and-up gaps that, paired with a
+    catch-up burst, are the signature of a held-and-released (buffered) inbound stream.
+    Reports; blocks nothing and re-times nothing.
+    """
+    LOW = SLOT_MS * 1.5       # ~27.8 ms: a packet meaningfully later than the 18.5 ms cadence
+    HIGH = 250.0              # above this it's a pause / match gap, not micro-jitter
+    CATCHUP = SLOT_MS * 0.6   # a packet this soon after a stall = the held packets arriving bunched
+
+    def __init__(self):
+        self.last = None       # seconds
+        self.stalls = 0        # gaps in [LOW, HIGH]
+        self.catchups = 0      # stalls immediately followed by a catch-up (buffering signature)
+        self.late = 0          # inbound game packets seen (denominator for a rate)
+        self._await_catchup = False
+
+    def observe(self, now):
+        self.late += 1
+        if self.last is not None:
+            gap = (now - self.last) * 1000.0
+            if self.LOW < gap <= self.HIGH:
+                self.stalls += 1
+                self._await_catchup = True
+            elif self._await_catchup and gap < self.CATCHUP:
+                self.catchups += 1
+                self._await_catchup = False
+            else:
+                self._await_catchup = False
+        self.last = now
+
 
 class ReorderBuffer:
     """Deliver inbound game packets to the game in sequence order instead of dropping the

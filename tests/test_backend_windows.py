@@ -189,6 +189,18 @@ class WindowsBackendTests(unittest.TestCase):
         self.assertIn(104, delivered)
         self.assertNotIn(102, delivered)                         # the lost slot stays lost
 
+    def test_micro_stall_is_reported_in_totals(self):
+        # 100 clean activation packets, then one 45 ms late (a stall the SLIP/HOLD thresholds miss),
+        # then one 5 ms behind (the catch-up). Detection runs in every mode; here, plain block mode.
+        pkts = [packet(1 + i / 54, p2p(i)) for i in range(100)]
+        t = 1 + 99 / 54
+        pkts.append(packet(t + 0.045, p2p(100)))     # 45 ms stall
+        pkts.append(packet(t + 0.050, p2p(101)))     # 5 ms later → catch-up
+        with self.assertLogs(level="INFO") as logs:
+            run(pkts)
+        self.assertTrue(any("Session totals" in l and "sync:" in l and "micro-stall" in l
+                            for l in logs.output))
+
     def test_fill_gaps_synthesises_a_standin_for_a_lost_packet(self):
         # EXPERIMENTAL --fill-gaps: 102 never arrives; a stand-in forged from 101 fills the slot.
         pkts = self.activated([100, 101])

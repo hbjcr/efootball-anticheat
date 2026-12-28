@@ -4,7 +4,7 @@ import ctypes
 import logging
 import time
 from collections import Counter
-from engine import GAME_RATE, Engine, ReorderBuffer
+from engine import GAME_RATE, Engine, JitterMonitor, ReorderBuffer
 
 DEFAULT_FILTER = "udp"
 PRIORITY = 30000
@@ -66,7 +66,8 @@ def run(args, classifier):
     repair = getattr(args, "repair_reorder", False) and not args.monitor_only
     deadline = getattr(args, "repair_deadline_ms", 50) / 1000.0
     fill_gaps = getattr(args, "fill_gaps", False) and repair   # EXPERIMENTAL
-    buffers = {}            # inbound flow -> ReorderBuffer, when --repair-reorder is on
+    buffers = {}            # inbound flow -> ReorderBuffer, when --repair is on
+    jitter = {}             # inbound flow -> JitterMonitor (detection only, every mode)
 
     def _hold_copy(pkt):
         # Copy a held packet's bytes so pydivert reusing its receive buffer on the next recv
@@ -110,6 +111,12 @@ def run(args, classifier):
                 base += f" · gaps filled {sum(b.filled for b in buffers.values())} (experimental)"
         if detected:
             base += " · detected " + ", ".join(f"{k} {v}" for k, v in detected.most_common())
+        stalls = sum(j.stalls for j in jitter.values())
+        if stalls:
+            seen = sum(j.late for j in jitter.values())
+            catch = sum(j.catchups for j in jitter.values())
+            pct = 100 * catch / stalls if stalls else 0
+            base += f" · sync: {stalls} micro-stalls ({100*stalls/max(seen,1):.0f}% of inbound, {pct:.0f}% with catch-up)"
         return base
 
     blocking = "all types" if len(args.block_types) >= 7 else ", ".join(sorted(args.block_types))
@@ -214,6 +221,8 @@ def run(args, classifier):
                         continue
                     if inbound:          # chk counts inbound game packets inspected, not outbound
                         processed += 1
+                        jm = jitter.get(flow) or jitter.setdefault(flow, JitterMonitor())
+                        jm.observe(now)   # detection only — counts micro-stalls SLIP/HOLD miss
                     if inbound and decision.result is not None and decision.result.types:
                         # Count what's being manipulated, by type, whether we then block, repair or
                         # pass it. This is the "what got manipulated" view, shown live once per type.
