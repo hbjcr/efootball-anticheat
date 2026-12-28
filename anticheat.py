@@ -179,6 +179,8 @@ def build_parser():
     p.add_argument('--backend', choices=('linux','windows'))
     p.add_argument('--monitor-only', action='store_true')
     p.add_argument('--limit-outbound', action='store_true', help='Limit outbound game packets to the clean inbound budget; disabled by default.')
+    p.add_argument('--repair-reorder', action='store_true', help='Repair the inbound game-packet order instead of dropping reordered packets: hold an out-of-order packet briefly and deliver it in sequence. Adds latency only around a real gap. Applies to inbound game packets and overrides anomaly dropping for them.')
+    p.add_argument('--repair-deadline-ms', type=int, default=50, help='With --repair-reorder: how long to wait for a missing packet before skipping the gap. Default %(default)s.')
     p.add_argument('--block-anomalies', default='all', help='Comma-separated anomaly types to drop: ' + ','.join(ANOMALY_TYPES) + '; default all. Use none to allow all.')
     p.add_argument('--max-drop-run', type=int, default=MAX_DROP_RUN, help='Optional cap on new-data packets dropped in a row; after it, packets pass until one is on time. Default %(default)s = no limit.')
     p.add_argument('--log-level', choices=('debug','info','warning','error'), default='info')
