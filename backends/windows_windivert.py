@@ -205,10 +205,13 @@ def run(args, classifier):
                         ready = buf.offer(decision.result.sequence, packet, now)
                         for p in ready:
                             divert.send(p)
-                        if len(ready) != 1 or buf.held:   # log only the interesting (out-of-order) cases
-                            logging.debug("repair: seq %d delivered %d held %d (repaired %d lost %d dup %d)",
-                                          decision.result.sequence, len(ready), len(buf.held),
-                                          buf.repaired, buf.lost, buf.dup)
+                        # Per-event detail (debug): log every flagged packet — so HOLD/SLIP/BURST,
+                        # delivered in order, show up too, not just out-of-order reorders. Clean
+                        # in-order packets stay silent to avoid a 54/s flood.
+                        if decision.result.types:
+                            logging.debug("repair %s: seq %d delivered %d held %d — %s",
+                                          label, decision.result.sequence, len(ready), len(buf.held),
+                                          decision.describe())
                         continue
                     if not decision.flagged:
                         divert.send(packet)
