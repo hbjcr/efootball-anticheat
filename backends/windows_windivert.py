@@ -2,7 +2,7 @@
 import ctypes
 import logging
 import time
-from engine import GAME_RATE, Engine
+from engine import GAME_RATE, Engine, ReorderBuffer
 
 DEFAULT_FILTER = "udp"
 PRIORITY = 30000
@@ -57,14 +57,25 @@ def run(args, classifier):
     last_status_window = None
     last_rate_limit_log_window = None
     outbound_dropped = {}   # window -> outbound game packets the limiter actually dropped
+    repair = getattr(args, "repair_reorder", False) and not args.monitor_only
+    deadline = getattr(args, "repair_deadline_ms", 50) / 1000.0
+    buffers = {}            # inbound flow -> ReorderBuffer, when --repair-reorder is on
 
     def totals():
-        return (
+        base = (
             f"inbound game packets checked {processed}, "
             f"anomalies blocked {blocked}, "
             f"flagged but allowed through {allowed}, "
             f"outbound packets trimmed by the limiter {rate_limited}"
         )
+        if repair and buffers:
+            rep = sum(b.repaired for b in buffers.values())
+            lost = sum(b.lost for b in buffers.values())
+            dup = sum(b.dup for b in buffers.values())
+            worst = max(b.max_hold_ms for b in buffers.values())
+            base += (f"; reorder repair — packets re-sequenced {rep}, gaps skipped {lost}, "
+                     f"duplicates dropped {dup}, worst added delay {worst:.0f} ms")
+        return base
 
     logging.info("eFootball anti-cheat v%s starting on WinDivert. Capture filter %r, driver priority %d.", __version__, expression, PRIORITY)
     logging.info(
@@ -92,6 +103,10 @@ def run(args, classifier):
                     inbound = bool(packet.is_inbound)
                     now = arrival(packet)
                     decision = engine.process(payload, inbound, flow, now)
+                    if repair:          # flush any gaps that have waited past the deadline
+                        for buf in buffers.values():
+                            for held in buf.expire(now):
+                                divert.send(held)
                     status_window = engine.rate.window(now)
                     if status_window is not None and status_window != last_status_window:
                         last_status_window = status_window
@@ -144,6 +159,15 @@ def run(args, classifier):
                         continue
                     if inbound:          # chk counts inbound game packets inspected, not outbound
                         processed += 1
+                    if repair and inbound and decision.result is not None:
+                        # Re-sequence instead of dropping: deliver inbound game packets to the
+                        # game in order, holding out-of-order ones until the gap fills.
+                        buf = buffers.get(flow)
+                        if buf is None:
+                            buf = buffers[flow] = ReorderBuffer(deadline_s=deadline)
+                        for ready in buf.offer(decision.result.sequence, packet, now):
+                            divert.send(ready)
+                        continue
                     if not decision.flagged:
                         divert.send(packet)
                     elif args.monitor_only:

@@ -28,6 +28,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(args.max_drop_run, 0)
         self.assertFalse(args.monitor_only)
         self.assertFalse(args.limit_outbound)
+        self.assertFalse(args.repair_reorder)
 
     def test_outbound_limit_is_opt_in(self):
         self.assertTrue(self.main("--limit-outbound").limit_outbound)
