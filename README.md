@@ -45,6 +45,15 @@ A sequence more than 256 behind the newest, or 10 consecutive steps counting up 
 
 **Cheat fingerprint (client-server reorder-injection):** a C-S packet one sequence behind the last, arriving at essentially the same instant, is an injected adjacent swap — a signature that shows up consistently in cheater matches (the relay forwards these unfixed, so left alone they pile up on the client all game). The tool counts these apart from ordinary late reorders, raises a one-time `client-server reorder-injection detected — known cheat signature` alert, and reports `CHEAT SIGNATURE: N C-S reorder-injections` in the totals. It's a per-game cheat verdict; `--repair` already re-sequences them so they don't accumulate. (If you ever see this fire on a known-clean opponent, the threshold needs tightening — report it.)
 
+**Kick-off / half-time (fast re-arm):** inspection used to drop at any 3 s silence and re-warm over 100 packets, so the start of a match and the second-half kickoff — where cheaters manipulate hardest — passed through a ~2 s blind window. A flow that was a confirmed match and resumes within 120 s with its game sequence *continuing* now re-arms after 10 packets instead of 100, so the second half is inspected from the first packet. A genuinely new match resets its sequence and still warms up normally (that's the gate that keeps the long window safe). Applies to both p2p and client-server.
+
+**Per-packet trace (`--trace`):** one line per packet in three panes — `[received] | [diagnosis + decision] | [sent to the game]` — so you can see exactly what the tool does with every packet (deliver, hold, re-sequence, drop, pace, fill). Very verbose (~100 lines/s) — redirect to a file: `… --trace > trace.log 2>&1`. It replaces the per-event debug lines while on. Example:
+```
+TRACE IN  0000 seq=101    16B | p2p HOLD seq=101 elapsed=300.0ms      | delivered seq 101
+TRACE IN  0000 seq=103    16B | clean, in order                       | held (reorder gap, 1 waiting)
+TRACE IN  0000 seq=102    16B | p2p REORDER seq=102 elapsed=10.0ms     | re-sequenced seq 102,103
+```
+
 **Manipulation spikes:** when inbound collapses well below 54/s while still flowing (0 < rate < 40/s), the tool logs `manipulation spike: inbound dropped to N/s — opponent ramping up` once on entry and clears on recovery — flagging the exact moment an opponent dials the cheat up mid-match (the "my players suddenly seize up" moment).
 
 **Sync disruption (micro-stalls):** the per-packet SLIP (needs a ≥40 ms deviation) and HOLD (>70 ms) rules miss the most common timing manipulation — a stream held and released in small bursts, where most gaps sit in the 28–58 ms band under both thresholds. A separate detector counts these and reports them in the totals, e.g. `sync: 11273 micro-stalls (20% of inbound, 58% with catch-up)`. A high "with catch-up" share is the signature of a buffered (held-and-released) stream rather than ordinary loss. This is detection only — it is in-band jitter the blocker cannot drop or re-sequence; use `--smooth` to try to absorb it, or the monitor's clock analysis to judge whether it is deliberate.

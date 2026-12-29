@@ -72,6 +72,26 @@ def run(args, classifier):
     fill_gaps = getattr(args, "fill_gaps", False) and repair   # EXPERIMENTAL
     smooth = getattr(args, "smooth", False) and repair         # EXPERIMENTAL playout buffer
     smooth_depth = getattr(args, "smooth_depth_ms", 37)
+    trace = getattr(args, "trace", False)
+
+    def _seqof(payload):
+        # Decode the game sequence for the trace panes (p2p plain, C-S obfuscated).
+        try:
+            if payload[:2] == b"\x00\x00" and len(payload) >= 4:
+                return int.from_bytes(payload[2:4], "big")
+            if payload[:2] == b"\xf1\x88" and len(payload) >= 11:
+                return (0xFFFF - (int.from_bytes(payload[9:11], "big") ^ CS_SERVER_MASK)) & 0xFFFF
+        except Exception:
+            pass
+        return None
+
+    def _tr(left, middle, right):
+        # One packet, three panes: what came in | what we made of it | what went to the game.
+        logging.info("TRACE %-40s | %-42s | %s", left, middle, right)
+
+    def _seqlist(pkts):
+        s = [_seqof(bytes(p.payload)) for p in pkts]
+        return ",".join(str(x) for x in s if x is not None) or "-"
     buffers = {}            # inbound flow -> ReorderBuffer, when --repair is on
     smoothers = {}          # inbound flow -> SmoothBuffer, when --smooth is on
     jitter = {}             # inbound flow -> JitterMonitor (detection only, every mode)
@@ -172,12 +192,22 @@ def run(args, classifier):
                     inbound = bool(packet.is_inbound)
                     now = arrival(packet)
                     decision = engine.process(payload, inbound, flow, now)
+                    if trace:
+                        sq = _seqof(payload)
+                        left = (f"{'IN ' if inbound else 'OUT'} {payload[:2].hex()} "
+                                f"{('seq=%-6d' % sq) if sq is not None else 'seq=  -   '} {len(payload)}B")
                     if repair:          # flush any gaps that have waited past the deadline
                         for flow_k, buf in buffers.items():
-                            _deliver(flow_k, buf.expire(now), now)
+                            flushed = buf.expire(now)
+                            if trace and flushed:
+                                _tr("(timer)", "reorder gap waited past deadline", "release seq " + _seqlist(flushed))
+                            _deliver(flow_k, flushed, now)
                     if smooth:           # release any packets whose paced slot has arrived
                         for flow_k, sb in smoothers.items():
-                            for q in sb.due(now):
+                            due = sb.due(now)
+                            if trace and due:
+                                _tr("(timer)", "playout slot arrived", "release seq " + _seqlist(due))
+                            for q in due:
                                 divert.send(q)
                     status_window = engine.rate.window(now)
                     if status_window is not None and status_window != last_status_window:
@@ -236,20 +266,23 @@ def run(args, classifier):
                         window = engine.rate.window(now)
                         if args.monitor_only:
                             allowed += 1
-                            if window != last_rate_limit_log_window:
+                            if not trace and window != last_rate_limit_log_window:
                                 last_rate_limit_log_window = window
                                 logging.debug("limiter: outbound at budget %d/s (monitor-only, nothing dropped)", budget)
+                            if trace: _tr(left, f"outbound at budget {budget}/s (monitor)", "sent (not trimmed)")
                             divert.send(packet)
                         else:
                             rate_limited += 1
                             outbound_dropped[window] = outbound_dropped.get(window, 0) + 1
                             outbound_dropped = {w: c for w, c in outbound_dropped.items() if w >= window - 1}
-                            if window != last_rate_limit_log_window:
+                            if not trace and window != last_rate_limit_log_window:
                                 last_rate_limit_log_window = window
                                 logging.debug("limiter: outbound trimmed to budget %d/s out of %d/s",
                                               budget, engine.outbound_packets_per_second(now))
+                            if trace: _tr(left, f"outbound over budget {budget}/s", "DROPPED (limiter)")
                         continue
                     if decision.mode is None:
+                        if trace: _tr(left, "not in a match / non-game packet", "sent unchanged")
                         divert.send(packet)
                         continue
                     if inbound:          # chk counts inbound game packets inspected, not outbound
@@ -290,27 +323,43 @@ def run(args, classifier):
                         # Per-event detail (debug): log every flagged packet — so HOLD/SLIP/BURST,
                         # delivered in order, show up too, not just out-of-order reorders. Clean
                         # in-order packets stay silent to avoid a 54/s flood.
-                        if decision.result.types:
+                        if not trace and decision.result.types:
                             logging.debug("repair %s: seq %d delivered %d held %d — %s",
                                           label, decision.result.sequence, len(ready), len(buf.held),
                                           decision.describe())
+                        if trace:
+                            mid = decision.describe() if decision.result.types else "clean, in order"
+                            if not ready:
+                                right = f"held (reorder gap, {len(buf.held)} waiting)"
+                            elif smooth:
+                                right = "to playout buffer: seq " + _seqlist(ready)
+                            else:
+                                right = ("re-sequenced seq " if len(ready) > 1 else "delivered seq ") + _seqlist(ready)
+                            _tr(left, mid, right)
                         continue
                     if not decision.flagged:
+                        if trace: _tr(left, "clean, in order", "sent unchanged")
                         divert.send(packet)
                     elif args.monitor_only:
                         allowed += 1
-                        logging.debug(
-                            "Detected inbound anomaly (monitor-only, allowed through): %s",
-                            decision.describe(),
-                        )
+                        if not trace:
+                            logging.debug(
+                                "Detected inbound anomaly (monitor-only, allowed through): %s",
+                                decision.describe(),
+                            )
+                        if trace: _tr(left, decision.describe(), "sent (monitor-only, not dropped)")
                         divert.send(packet)
                     elif decision.drop:
                         blocked += 1
                         label = _block_label(getattr(decision.result, "anomaly_type", None))
-                        logging.debug("Blocked inbound %s anomaly: %s", label, decision.describe())
+                        if not trace:
+                            logging.debug("Blocked inbound %s anomaly: %s", label, decision.describe())
+                        if trace: _tr(left, decision.describe(), f"DROPPED (blocked {label})")
                     else:
                         allowed += 1
-                        logging.debug("Allowed through (drop-limit reached — not dropping too many in a row): %s", decision.describe())
+                        if not trace:
+                            logging.debug("Allowed through (drop-limit reached — not dropping too many in a row): %s", decision.describe())
+                        if trace: _tr(left, decision.describe(), "sent (drop-limit reached)")
                         divert.send(packet)
                 except Exception:
                     logging.exception("Error while processing a packet; letting it through unchanged.")

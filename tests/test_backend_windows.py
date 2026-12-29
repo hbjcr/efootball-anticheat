@@ -29,7 +29,7 @@ def cs(seq):
 
 def run(packets, monitor_only=False, block=ALL, max_drop_run=0, limit_outbound=False,
         repair_reorder=False, repair_deadline_ms=50, fill_gaps=False,
-        smooth=False, smooth_depth_ms=37):
+        smooth=False, smooth_depth_ms=37, trace=False):
     sent, clock = [], [0.0]
     priorities.clear()
     class Divert:
@@ -47,7 +47,8 @@ def run(packets, monitor_only=False, block=ALL, max_drop_run=0, limit_outbound=F
     args = types.SimpleNamespace(filter=None, block_types=block, monitor_only=monitor_only,
                                  max_drop_run=max_drop_run, limit_outbound=limit_outbound,
                                  repair_reorder=repair_reorder, repair_deadline_ms=repair_deadline_ms,
-                                 fill_gaps=fill_gaps, smooth=smooth, smooth_depth_ms=smooth_depth_ms)
+                                 fill_gaps=fill_gaps, smooth=smooth, smooth_depth_ms=smooth_depth_ms,
+                                 trace=trace)
     with mock.patch.dict(sys.modules, {"pydivert": types.SimpleNamespace(WinDivert=Divert)}), \
          mock.patch("time.perf_counter", lambda: clock[0]):
         windows_windivert.run(args, None)
@@ -95,6 +96,18 @@ class WindowsBackendTests(unittest.TestCase):
             run(pkts)
         self.assertTrue(any("reorder-injection detected" in l for l in logs.output))
         self.assertTrue(any("Session totals" in l and "CHEAT SIGNATURE" in l for l in logs.output))
+
+    def test_trace_emits_one_three_pane_line_per_packet(self):
+        pkts = self.activated([100])
+        pkts.append(packet(1 + 100 / 54 + 0.30, p2p(101)))   # a HOLD, delivered by repair
+        with self.assertLogs(level="INFO") as logs:
+            run(pkts, repair_reorder=True, trace=True)
+        trace_lines = [l for l in logs.output if "TRACE" in l]
+        self.assertTrue(trace_lines)
+        # every trace line has the three panes
+        self.assertTrue(all(l.count("|") >= 2 for l in trace_lines))
+        # the HOLD packet shows its diagnosis in the middle and its delivery on the right
+        self.assertTrue(any("HOLD" in l and "delivered seq 101" in l for l in trace_lines))
 
     def test_manipulation_spike_is_flagged_on_rate_collapse(self):
         pkts = [packet(1 + i / 54, p2p(i)) for i in range(100)]   # activate p2p

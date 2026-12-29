@@ -71,5 +71,31 @@ class MatchSessionTests(unittest.TestCase):
             self.assertIsNone(self.s.observe(p2p(), True, self.flow, 200.0 + i * .01))
         self.assertNotIn(self.flow, self.s.p2p_active)
 
+    def test_halftime_resume_with_continuing_sequence_rearms_fast(self):
+        # Activate at a high sequence, pause for a recess, then resume with the sequence CONTINUING
+        # (half-time) — re-arms after REACTIVATE_COUNT, not the full 100-packet warmup.
+        def p(seq): return b'\x00\x00' + seq.to_bytes(2, 'big') + bytes(12)
+        for i in range(100):
+            self.s.observe(p(1000 + i), True, self.flow, i * .01)
+        self.assertIn(self.flow, self.s.p2p_active)
+        self.s.expire(10.0)                       # recess longer than the 3 s end-of-match timeout
+        self.assertNotIn(self.flow, self.s.p2p_active)
+        for i in range(9):
+            self.assertIsNone(self.s.observe(p(1100 + i), True, self.flow, 30.0 + i * .01))
+        self.assertEqual(self.s.observe(p(1109), True, self.flow, 30.1), "p2p")   # fast re-arm
+        self.assertIn(self.flow, self.s.p2p_active)
+
+    def test_new_match_on_same_flow_resets_sequence_warms_up_fully(self):
+        # A NEW match reuses the flow but resets the sequence — NOT a continuation, so it must take
+        # the full warmup, never a fast re-arm (the thing the old time-only grace got wrong).
+        def p(seq): return b'\x00\x00' + seq.to_bytes(2, 'big') + bytes(12)
+        for i in range(100):
+            self.s.observe(p(20000 + i), True, self.flow, i * .01)
+        self.s.expire(10.0)
+        for i in range(10):                       # sequence restarts near 0 → no fast re-arm
+            self.assertIsNone(self.s.observe(p(i), True, self.flow, 30.0 + i * .01))
+        self.assertNotIn(self.flow, self.s.p2p_active)
+
+
 if __name__ == "__main__":
     unittest.main()

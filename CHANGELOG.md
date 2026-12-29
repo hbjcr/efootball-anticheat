@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.0-beta.8 — 2026-12-29
+
+* **Kick-off / half-time mitigation: fast re-arm on a continuing sequence.** A match that pauses for
+  a recess (half-time) used to fully "end" after 3 s of silence and then re-warm over 100 packets at
+  the second-half kickoff — a ~2 s blind window exactly where cheaters ramp up hardest. Now a flow
+  that was a confirmed match and resumes within `RESUME_GRACE` (120 s) with its game **sequence
+  continuing** re-arms after `REACTIVATE_COUNT` (10) packets instead of 100, so the second half is
+  inspected from the first packet. Sequence continuation is the gate: a genuinely new match resets
+  the sequence and warms up normally, so the long window can cover a recess without ever fast-tracking
+  a fresh match. Replaces the old time-only 10 s reconnect grace (which couldn't tell a half-time
+  resume from a new match); now applies to client-server too, not just p2p.
+* **New `--trace`: per-packet three-pane view.** One line per packet — `[received] | [diagnosis +
+  decision] | [sent to the game]` — so you can see exactly what happens to every packet (held,
+  re-sequenced, delivered, dropped, paced, filled). Very verbose (~100 lines/s; redirect to a file).
+  Replaces the per-event debug lines while on.
+
 ## 0.1.0-beta.7 — 2026-12-28
 
 * **New: client-server reorder-injection detection (cheat fingerprint).** A C-S packet one sequence

@@ -2,28 +2,56 @@
 import logging
 import time
 
-# A flow that went quiet only briefly (<= REACTIVATE_GRACE s) and comes back is treated as the
-# same match resuming after a reconnect/void: it resumes inspection after REACTIVATE_COUNT packets
-# instead of the full 100-packet warmup, closing the window a disconnect-bait cheater would get.
-# The grace is deliberately short so a genuinely new match (a longer gap) still warms up normally;
-# the short count lets the reconnection settle so its startup jitter isn't mistaken for a hold.
-REACTIVATE_GRACE = 10.0
+# A flow that was a confirmed match, went quiet, then comes back WITHIN this window with its game
+# sequence CONTINUING (not reset to a new epoch) is the same match resuming — a half-time recess, a
+# brief void, or a disconnect-bait. It re-arms after REACTIVATE_COUNT packets instead of the full
+# 100-packet warmup, so the second-half kickoff (where cheaters ramp up hardest) is inspected from
+# the first packet instead of handing them a ~2 s blind window. Sequence continuation is the gate:
+# a genuinely NEW match resets the sequence, so it fails the check and warms up normally — which is
+# why the window can be long enough to cover a half-time recess without fast-tracking a fresh match.
+RESUME_GRACE = 120.0
 REACTIVATE_COUNT = 10
+CS_SERVER_MASK = 0x113F   # client-server sequence obfuscation (also in anticheat.py)
+
+
+def _seq(payload):
+    """Decode the game sequence (p2p plain at 2-3, client-server obfuscated at 9-10)."""
+    sig = payload[:2]
+    if sig == b'\x00\x00' and len(payload) >= 4:
+        return int.from_bytes(payload[2:4], 'big')
+    if sig == b'\xf1\x88' and len(payload) >= 11:
+        return (0xFFFF - (int.from_bytes(payload[9:11], 'big') ^ CS_SERVER_MASK)) & 0xFFFF
+    return None
+
+
+def _continues(prev, cur):
+    """True if cur looks like prev's stream continuing (a small forward step, 16-bit wrap allowed),
+    False if it looks like a reset to a new epoch — i.e. a new match. A recess lasts seconds, so the
+    counter advances at most a few thousand; a reset from a real match-end sequence lands far away."""
+    if prev is None or cur is None:
+        return False
+    return 0 <= ((cur - prev) & 0xFFFF) <= 5000
+
 
 class MatchSessionTracker:
     """Require match lifecycle signals before enabling game-data inspection."""
     def __init__(self):
         self.p2p_counts = {}
         self.p2p_active = set()
-        self.p2p_recent = {}
         self.e660 = {}
         self.cs_active = set()
         self.cs_counts = {}
         self.last_game = {}
+        self.last_seq = {}       # flow -> last game sequence seen (for continuation on resume)
+        self.resume = {}         # flow -> (last_active_time, last_seq) for a paused confirmed match
 
     @staticmethod
     def reverse(flow):
         return (flow[1], flow[0], flow[3], flow[2])
+
+    def _resuming(self, flow, now, seq):
+        r = self.resume.get(flow)
+        return r is not None and now - r[0] <= RESUME_GRACE and _continues(r[1], seq)
 
     def observe(self, payload, inbound, flow, timestamp=None):
         now = time.monotonic() if timestamp is None else timestamp
@@ -44,32 +72,38 @@ class MatchSessionTracker:
                 logging.info("client-server match detected (handshake) — inspecting")
             return None
         if sig == b'\x00\x00' and inbound and len(payload) >= 6:
+            seq = _seq(payload)
             self.last_game[flow] = now
             if flow not in self.p2p_active:
-                recent = self.p2p_recent.get(flow)
-                resuming = recent is not None and now - recent <= REACTIVATE_GRACE
+                resuming = self._resuming(flow, now, seq)
                 needed = REACTIVATE_COUNT if resuming else 100
                 count = self.p2p_counts.get(flow, 0) + 1
                 self.p2p_counts[flow] = count
                 if count >= needed:
                     self.p2p_active.add(flow)
-                    self.p2p_recent.pop(flow, None)
-                    if resuming:
-                        logging.info("peer-to-peer match resumed after a brief drop — inspecting")
-                    else:
-                        logging.info("peer-to-peer match detected — inspecting")
+                    self.resume.pop(flow, None)
+                    logging.info("peer-to-peer match resumed — inspecting" if resuming
+                                 else "peer-to-peer match detected — inspecting")
+            self.last_seq[flow] = seq
             return "p2p" if flow in self.p2p_active else None
         if sig == b'\xf1\x88' and inbound and len(payload) >= 11:
+            seq = _seq(payload)
             self.last_game[flow] = now
             if flow not in self.cs_active:
-                # Fallback: the handshake path above arms instantly at kickoff, but if the tool
-                # was started mid-match the E660->F088 is already gone. Arm on sustained game
-                # packets instead, the same way p2p does, so joining late still works.
+                # The handshake path above arms instantly at a real kickoff. If that was missed
+                # (started mid-match, or a half-time resume with no new handshake), arm on sustained
+                # game packets — fast (REACTIVATE_COUNT) when the sequence continues a paused match,
+                # otherwise the full 100-packet warmup.
+                resuming = self._resuming(flow, now, seq)
+                needed = REACTIVATE_COUNT if resuming else 100
                 count = self.cs_counts.get(flow, 0) + 1
                 self.cs_counts[flow] = count
-                if count >= 100:
+                if count >= needed:
                     self.cs_active.add(flow)
-                    logging.info("client-server match detected (joined mid-match) — inspecting")
+                    self.resume.pop(flow, None)
+                    logging.info("client-server match resumed — inspecting" if resuming
+                                 else "client-server match detected (joined mid-match) — inspecting")
+            self.last_seq[flow] = seq
             return "client-server" if flow in self.cs_active else None
         return None
 
@@ -78,21 +112,20 @@ class MatchSessionTracker:
         expired = []
         for flow, last in list(self.last_game.items()):
             if now - last > 3:
-                was_p2p = flow in self.p2p_active
-                was_active = was_p2p or flow in self.cs_active
+                was_active = flow in self.p2p_active or flow in self.cs_active
                 self.p2p_active.discard(flow)
                 self.cs_active.discard(flow)
                 self.p2p_counts.pop(flow, None)
                 self.cs_counts.pop(flow, None)
                 self.last_game.pop(flow, None)
                 expired.append(flow)
-                if was_p2p:
-                    self.p2p_recent[flow] = last   # let a reconnect resume without re-warming up
                 if was_active:
+                    # Remember the match's last sequence so a resume on the same flow whose sequence
+                    # continues (half-time recess, brief void) re-arms fast; a new match resets the
+                    # sequence and warms up normally.
+                    self.resume[flow] = (last, self.last_seq.get(flow))
                     logging.info("match ended (data stopped 3s) — paused until next match")
-                # A flow that never reached activation going idle is ordinary background
-                # UDP churn (anything starting 00 00 briefly matches the signature); it is
-                # not logged — at debug it floods out the useful per-packet detail.
-        # Forget flows that dropped too long ago to count as the same match resuming.
-        self.p2p_recent = {f: t for f, t in self.p2p_recent.items() if now - t <= REACTIVATE_GRACE}
+                # A flow that never reached activation going idle is ordinary background UDP churn
+                # (anything starting 00 00 briefly matches the signature); it is not logged.
+        self.resume = {f: v for f, v in self.resume.items() if now - v[0] <= RESUME_GRACE}
         return expired
