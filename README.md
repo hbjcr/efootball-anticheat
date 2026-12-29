@@ -50,7 +50,7 @@ A sequence more than 256 behind the newest, or 10 consecutive steps counting up 
 **Live dashboard (`--dashboard`, needs `rich`):** a redrawing full-screen view of what the tool is doing, in four regions:
 - **packets** — recent packets as `seq | action (elapsed) | sent to game`;
 - **reorder buffer** — the next expected sequence and the sorted held queue (`seq → waited ms`), so you watch reorders slot into place and HOLD/SLIP holds and fills come and go, live;
-- **clock windows** — the last few one-second windows as 54 cells, each a packet's fate (`✓` delivered, `R` re-sequenced, `H` held/late, `F` filled, `✗` dropped, `·` not yet), with the per-second `rx/cln` rate (red when it collapses);
+- **clock windows** — the last few one-second windows as 54 cells, each an inbound packet's fate (`✓` delivered, `R` re-sequenced, `H` held/late, `F` filled, `✗` dropped, `·` not yet), with the per-second `rx` (inbound received) and `tx` (your outbound sent) rates beside it, each turning red when it collapses;
 - **alerts** (spike / cheat-signature / anomaly notices) and a totals footer.
 
 Rendering runs on a background thread so it stays off the packet hot path. Install `rich` (`pip install rich`); if it's missing, `--dashboard` falls back to a scrolling three-pane trace (`seq=101 16B | HOLD (300ms) | delivered seq 101`).

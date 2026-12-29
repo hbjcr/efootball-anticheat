@@ -277,7 +277,7 @@ def run(args, classifier):
                         if dash:
                             # The dashboard shows the rate on the completed clock row and the totals
                             # footer, live — no scrolling status line or heartbeat.
-                            dash.set_rate(status_window - 1, received, clean)
+                            dash.set_rate(status_window - 1, received, clean, sent)
                             dash.set_totals(totals())
                         elif repair:
                             rep = sum(b.repaired for b in buffers.values())

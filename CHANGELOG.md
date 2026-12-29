@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-beta.10 — 2026-12-29
+
+* **Dashboard clock windows now show `tx` next to `rx`.** Each one-second row already showed the
+  inbound receive rate (`rx N/54`); it now also shows the outbound send rate (`tx M/54`, your own
+  game stream to the opponent after any limiter trim) right beside it, each turning red below 40/s.
+  This matches the `rx … tx …` pairing from the scrolling status line. The redundant `cln` number was
+  dropped from the clock row — the clean count is already visible as the green `✓` cells.
+
 ## 0.1.0-beta.9 — 2026-12-29
 
 * **`--dashboard` (alias `--trace`): live terminal dashboard (needs `rich`).** Replaces the scrolling

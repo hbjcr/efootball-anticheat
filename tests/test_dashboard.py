@@ -18,11 +18,21 @@ class DashboardTests(unittest.TestCase):
                          "next", "105", "held 18ms", "reorder-injection", "CHEAT SIGNATURE 1"):
             self.assertIn(expected, out)
 
-    def test_clock_row_is_54_cells_and_shows_the_rate(self):
+    def test_clock_row_is_54_cells_and_shows_rx_and_tx(self):
         d = Dashboard()
-        row = d._clock_row(7, ["clean"], 32, 30)     # 1 recorded + 53 pending
+        row = d._clock_row(7, ["clean"], 32, 30, 51)     # 1 recorded + 53 pending
         self.assertIn("rx 32/54", row.plain)
+        self.assertIn("tx 51/54", row.plain)
         self.assertEqual(row.plain.count("✓") + row.plain.count("·"), GAME_RATE)
+
+    def test_tx_shows_through_set_rate_and_omitted_until_known(self):
+        d = Dashboard()
+        d.record(9, "clean")                 # current window, tx not known yet
+        self.assertNotIn("tx ", d.render_str())
+        d.set_rate(9, rx=54, cln=54, tx=48)  # window completes
+        out = d.render_str()
+        self.assertIn("rx 54/54", out)
+        self.assertIn("tx 48/54", out)
 
     def test_buffer_empty_queue_renders(self):
         d = Dashboard()

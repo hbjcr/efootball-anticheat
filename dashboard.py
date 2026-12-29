@@ -4,7 +4,8 @@ Three live regions that redraw in place (no scrolling):
   - Packet trace  : the most recent packets as  seq | action (elapsed) | sent-to-game
   - Reorder buffer: the next expected sequence + the sorted held queue (seq -> waited ms),
                     so reorders slotting into place, HOLD/SLIP holds and synthesised fills are visible live
-  - Clock windows : the last few one-second windows as 54 cells, each cell one packet's fate
+  - Clock windows : the last few one-second windows as 54 cells, each cell one inbound packet's
+                    fate, with the per-second rx (inbound recv) and tx (outbound sent) rates
 
 Rendering runs on a background thread; the packet loop only does cheap state updates, so the
 hot path stays off the renderer. State updates are lock-guarded and never raise into the loop.
@@ -40,7 +41,7 @@ class Dashboard:
         self.buffer_next = None
         self.buffer_held = []                                  # [(seq, waited_ms)]
         self.buffer_stats = ""
-        self.clocks = collections.deque(maxlen=clock_rows)     # [[window, [fate,...], rx, cln]]
+        self.clocks = collections.deque(maxlen=clock_rows)     # [[window, [fate,...], rx, cln, tx]]
         self.totals = ""
         self._lock = threading.Lock()
         self._live = None
@@ -60,20 +61,24 @@ class Dashboard:
         with self._lock:
             self.alerts.append(text)
 
-    def record(self, window, fate, rx=None, cln=None):
+    def record(self, window, fate, rx=None, cln=None, tx=None):
         with self._lock:
             if not self.clocks or self.clocks[-1][0] != window:
-                self.clocks.append([window, [], rx, cln])
+                self.clocks.append([window, [], rx, cln, tx])
             row = self.clocks[-1]
             row[1].append(fate)
             if rx is not None:
                 row[2], row[3] = rx, cln
+            if tx is not None:
+                row[4] = tx
 
-    def set_rate(self, window, rx, cln):
+    def set_rate(self, window, rx, cln, tx=None):
         with self._lock:
             for row in self.clocks:
                 if row[0] == window:
                     row[2], row[3] = rx, cln
+                    if tx is not None:
+                        row[4] = tx
                     break
 
     def set_totals(self, text):
@@ -81,7 +86,7 @@ class Dashboard:
             self.totals = text
 
     # ---- rendering ----
-    def _clock_row(self, window, fates, rx, cln):
+    def _clock_row(self, window, fates, rx, cln, tx=None):
         line = Text(f"{int(window):>5}s ", style="bold")
         for f in fates[:GAME_RATE]:
             sym, style = FATES.get(f, ("?", "white"))
@@ -90,8 +95,9 @@ class Dashboard:
             sym, style = FATES["pending"]
             line.append(sym, style=style)
         got = rx if rx is not None else len(fates)
-        line.append(f"  rx {got}/{GAME_RATE}" + (f" cln {cln}" if cln is not None else ""),
-                    style=("red" if got < 40 else "white"))
+        line.append(f"  rx {got}/{GAME_RATE}", style=("red" if got < 40 else "white"))
+        if tx is not None:
+            line.append(f"  tx {tx}/{GAME_RATE}", style=("red" if tx < 40 else "white"))
         return line
 
     def render(self):
