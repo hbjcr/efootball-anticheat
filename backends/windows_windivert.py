@@ -63,6 +63,10 @@ def run(args, classifier):
     outbound_dropped = {}   # window -> outbound game packets the limiter actually dropped
     detected = Counter()    # inbound anomalies seen, by type — independent of block/repair mode
     seen_types = set()      # anomaly types already announced live, so each is noted once
+    thumbprint = 0          # C-S reorder-injection events (adjacent swap delivered together) — a cheat fingerprint
+    thumbprint_seen = False  # announce the signature once, prominently
+    in_spike = False        # currently inside a manipulation spike (inbound rate collapse)
+    SPIKE_FLOOR = 40        # inbound game packets/s below this (but > 0) = a manipulation spike; normal is ~54
     repair = getattr(args, "repair_reorder", False) and not args.monitor_only
     deadline = getattr(args, "repair_deadline_ms", 50) / 1000.0
     fill_gaps = getattr(args, "fill_gaps", False) and repair   # EXPERIMENTAL
@@ -130,6 +134,8 @@ def run(args, classifier):
             base += f" · smoothed: paced {paced} · worst pacing delay {worst:.0f}ms (experimental)"
         if detected:
             base += " · detected " + ", ".join(f"{k} {v}" for k, v in detected.most_common())
+        if thumbprint:
+            base += f" · CHEAT SIGNATURE: {thumbprint} C-S reorder-injections"
         stalls = sum(j.stalls for j in jitter.values())
         if stalls:
             seen = sum(j.late for j in jitter.values())
@@ -177,6 +183,15 @@ def run(args, classifier):
                     if status_window is not None and status_window != last_status_window:
                         last_status_window = status_window
                         received, clean = engine.rate.current
+                        # Flag the moment the opponent ramps up: inbound collapses well below the
+                        # 54/s cadence while still flowing (0 = an ordinary pause, not a spike).
+                        # Announce once on entry; clear when the rate recovers.
+                        if 0 < received < SPIKE_FLOOR and not in_spike:
+                            in_spike = True
+                            logging.warning("manipulation spike: inbound dropped to %d/s (expected %d) — "
+                                            "opponent ramping up", received, GAME_RATE)
+                        elif in_spike and received >= GAME_RATE - 4:
+                            in_spike = False
                         outbound = engine.outbound_packets_per_second(now, completed=True)
                         # tx reports what actually left the wire: attempts in the
                         # completed window minus what the limiter dropped in it.
@@ -249,6 +264,18 @@ def run(args, classifier):
                         if label not in seen_types:
                             seen_types.add(label)
                             logging.info("detecting inbound %s anomalies", label)
+                        # The cheat fingerprint: a client-server packet one sequence behind the
+                        # last, arriving at essentially the same instant (an injected adjacent
+                        # swap). Konami's relay forwards these unfixed; left alone they pile up on
+                        # the client all game. Count them apart from ordinary late reorders.
+                        r = decision.result
+                        if (r.mode == "client-server" and "REORDER" in r.types
+                                and r.sequence_delta == -1 and r.elapsed_ms < 5.0):
+                            thumbprint += 1
+                            if not thumbprint_seen:
+                                thumbprint_seen = True
+                                logging.warning("client-server reorder-injection detected — known cheat "
+                                                "signature (sequence swapped, packets delivered together)")
                     if repair and inbound and decision.result is not None:
                         # Re-sequence instead of dropping: deliver inbound game packets to the
                         # game in order, holding out-of-order ones until the gap fills.

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0-beta.7 — 2026-12-28
+
+* **New: client-server reorder-injection detection (cheat fingerprint).** A C-S packet one sequence
+  behind the last, arriving at essentially the same instant (`sequence_delta == -1`, `elapsed < 5ms`),
+  is the injected-adjacent-swap signature seen consistently across cheater matches. It is now counted
+  apart from ordinary late reorders, announced once (`client-server reorder-injection detected — known
+  cheat signature`), and reported in the totals as `CHEAT SIGNATURE: N C-S reorder-injections`. Detection
+  only; `--repair` still re-sequences these so they don't accumulate on the client.
+* **New: manipulation-spike detection.** When inbound collapses well below the 54/s cadence while still
+  flowing (0 < rate < 40/s), the tool logs `manipulation spike: inbound dropped to N/s — opponent ramping
+  up` once on entry and clears when the rate recovers — flagging the moment an opponent dials the cheat up
+  mid-match.
+
 ## 0.1.0-beta.6 — 2026-12-28
 
 * **New: sync-disruption (micro-stall) detection.** The per-packet SLIP (≥40 ms deviation) and HOLD

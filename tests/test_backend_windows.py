@@ -82,6 +82,30 @@ class WindowsBackendTests(unittest.TestCase):
         self.assertEqual(len(dropped), 1)
         self.assertIs(dropped[0], packets[-1])
 
+    def test_cs_reorder_injection_thumbprint_is_flagged(self):
+        # 150 clean C-S packets, then an adjacent swap arriving together (151 just before 150) —
+        # the injected-reorder fingerprint. It must be announced and counted as a cheat signature.
+        hs = [packet(0.5, b"\xe6\x60" + bytes(20), inbound=False),
+              packet(0.6, b"\xf0\x88" + bytes(20))]
+        pkts = hs + [packet(1 + i / 54, cs(i)) for i in range(150)]
+        t = 1 + 150 / 54
+        pkts.append(packet(t, cs(151)))             # jump one ahead
+        pkts.append(packet(t + 0.001, cs(150)))     # the swapped packet, 1 ms behind → thumbprint
+        with self.assertLogs(level="INFO") as logs:
+            run(pkts)
+        self.assertTrue(any("reorder-injection detected" in l for l in logs.output))
+        self.assertTrue(any("Session totals" in l and "CHEAT SIGNATURE" in l for l in logs.output))
+
+    def test_manipulation_spike_is_flagged_on_rate_collapse(self):
+        pkts = [packet(1 + i / 54, p2p(i)) for i in range(100)]   # activate p2p
+        seq = 100
+        for k in range(15):                                        # a second with only 15 packets
+            pkts.append(packet(3.0 + k * 0.06, p2p(seq))); seq += 1
+        pkts.append(packet(4.0, p2p(seq)))                         # closes the sparse second
+        with self.assertLogs(level="WARNING") as logs:
+            run(pkts)
+        self.assertTrue(any("manipulation spike" in l and "15/s" in l for l in logs.output))
+
     def test_monitor_only_and_unselected_types_pass(self):
         self.assertEqual(run(self.stream(p2p), monitor_only=True), [])
         self.assertEqual(run(self.stream(p2p), block={"BURST"}), [])
