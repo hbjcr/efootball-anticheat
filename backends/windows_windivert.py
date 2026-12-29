@@ -277,7 +277,8 @@ def run(args, classifier):
                         if dash:
                             # The dashboard shows the rate on the completed clock row and the totals
                             # footer, live — no scrolling status line or heartbeat.
-                            dash.set_rate(status_window - 1, received, clean, sent)
+                            dash.set_rate(status_window - 1, received)
+                            dash.set_tx_rate(status_window - 1, sent)
                             dash.set_totals(totals())
                         elif repair:
                             rep = sum(b.repaired for b in buffers.values())
@@ -321,12 +322,14 @@ def run(args, classifier):
                             if not trace and window != last_rate_limit_log_window:
                                 last_rate_limit_log_window = window
                                 logging.debug("limiter: outbound at budget %d/s (monitor-only, nothing dropped)", budget)
+                            if dash: dash.record_tx(window, "clean")
                             _emit(sq, len(payload), f"limiter @{budget}/s (monitor)", "sent (not trimmed)")
                             divert.send(packet)
                         else:
                             rate_limited += 1
                             outbound_dropped[window] = outbound_dropped.get(window, 0) + 1
                             outbound_dropped = {w: c for w, c in outbound_dropped.items() if w >= window - 1}
+                            if dash: dash.record_tx(window, "suppressed")
                             if not trace and window != last_rate_limit_log_window:
                                 last_rate_limit_log_window = window
                                 logging.debug("limiter: outbound trimmed to budget %d/s out of %d/s",
@@ -398,7 +401,7 @@ def run(args, classifier):
                             _emit(sq, len(payload), mid, right)
                         continue
                     if not decision.flagged:
-                        if dash: dash.record(win, "clean")
+                        if dash: dash.record(win, "clean") if inbound else dash.record_tx(win, "clean")
                         _emit(sq, len(payload), "clean", "sent unchanged")
                         divert.send(packet)
                     elif args.monitor_only:

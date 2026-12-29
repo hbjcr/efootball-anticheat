@@ -50,7 +50,8 @@ A sequence more than 256 behind the newest, or 10 consecutive steps counting up 
 **Live dashboard (`--dashboard`, needs `rich`):** a redrawing full-screen view of what the tool is doing, in four regions:
 - **packets** — recent packets as `seq | action (elapsed) | sent to game`;
 - **reorder buffer** — the next expected sequence and the sorted held queue (`seq → waited ms`), so you watch reorders slot into place and HOLD/SLIP holds and fills come and go, live;
-- **clock windows** — the last few one-second windows as 54 cells, each an inbound packet's fate (`✓` delivered, `R` re-sequenced, `H` held/late, `F` filled, `✗` dropped, `·` not yet), with the per-second `rx` (inbound received) and `tx` (your outbound sent) rates beside it, each turning red when it collapses;
+- **rx clock windows** — the last few one-second windows as 54 cells, each an inbound packet's fate (`✓` delivered, `R` re-sequenced, `H` held/late, `F` filled, `✗` dropped, `·` not yet), with the per-second `rx` rate (red when it collapses);
+- **tx clock windows** — the same for the outbound stream to the opponent: each cell a sent packet (`✓` delivered, `S` suppressed — a slot the limiter trimmed or the stalled client never produced), with the per-second `tx` rate. When the cheat starves your inbound, the rx row collapses and this tx row collapses a beat later;
 - **alerts** (spike / cheat-signature / anomaly notices) and a totals footer.
 
 Rendering runs on a background thread so it stays off the packet hot path. Install `rich` (`pip install rich`); if it's missing, `--dashboard` falls back to a scrolling three-pane trace (`seq=101 16B | HOLD (300ms) | delivered seq 101`).

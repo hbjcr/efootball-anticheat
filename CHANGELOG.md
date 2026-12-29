@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-beta.11 — 2026-12-29
+
+* **Split the clock windows into two panes, one per direction.**
+  - **rx clock windows** — each 54-cell second is the fate of the *inbound* packets (`✓` delivered,
+    `R` re-sequenced, `H` held/late, `F` filled, `✗` dropped, `·` not yet) + the `rx N/54` rate.
+  - **tx clock windows** — each 54-cell second is the fate of the *outbound* stream to the opponent
+    (`✓` delivered, `S` suppressed — a slot the limiter trimmed or the stalled client never produced,
+    `·` not yet) + the `tx N/54` rate.
+  Each is recorded from the real per-packet fate in its own direction (no fabricated link), so when
+  the cheat starves your inbound and the rx row collapses, the stalled client's outbound collapses in
+  the tx row a beat later on its own. Replaces the single combined `rx … tx …` row from beta.10.
+
 ## 0.1.0-beta.10 — 2026-12-29
 
 * **Dashboard clock windows now show `tx` next to `rx`.** Each one-second row already showed the

@@ -4,8 +4,11 @@ Three live regions that redraw in place (no scrolling):
   - Packet trace  : the most recent packets as  seq | action (elapsed) | sent-to-game
   - Reorder buffer: the next expected sequence + the sorted held queue (seq -> waited ms),
                     so reorders slotting into place, HOLD/SLIP holds and synthesised fills are visible live
-  - Clock windows : the last few one-second windows as 54 cells, each cell one inbound packet's
-                    fate, with the per-second rx (inbound recv) and tx (outbound sent) rates
+  - rx clock windows: the last few one-second windows as 54 cells, each an inbound packet's fate
+                    (delivered / re-sequenced / held / filled / dropped), with the per-second rx rate
+  - tx clock windows: the same, for the outbound stream to the opponent — each cell a sent packet
+                    (delivered / suppressed), with the per-second tx rate. A stalled client (its
+                    inbound starved a beat earlier) shows here as suppressed/▯ outbound slots
 
 Rendering runs on a background thread; the packet loop only does cheap state updates, so the
 hot path stays off the renderer. State updates are lock-guarded and never raise into the loop.
@@ -24,13 +27,17 @@ GAME_RATE = 54
 
 # fate key -> (symbol, rich style)
 FATES = {
-    "clean":   ("✓", "green"),
-    "reorder": ("R", "yellow"),
-    "hold":    ("H", "cyan"),
-    "fill":    ("F", "magenta"),
-    "drop":    ("✗", "red"),
-    "pending": ("·", "grey37"),
+    "clean":      ("✓", "green"),
+    "reorder":    ("R", "yellow"),
+    "hold":       ("H", "cyan"),
+    "fill":       ("F", "magenta"),
+    "drop":       ("✗", "red"),
+    "suppressed": ("S", "red"),     # tx only: an outbound slot the tool/client did not send
+    "pending":    ("·", "grey37"),
 }
+
+RX_LEGEND = "  ✓ delivered   R re-sequenced   H held/late   F filled   ✗ dropped   · not yet"
+TX_LEGEND = "  ✓ delivered   S suppressed   · not yet"
 
 
 class Dashboard:
@@ -41,7 +48,9 @@ class Dashboard:
         self.buffer_next = None
         self.buffer_held = []                                  # [(seq, waited_ms)]
         self.buffer_stats = ""
-        self.clocks = collections.deque(maxlen=clock_rows)     # [[window, [fate,...], rx, cln, tx]]
+        # Two independent per-second tracks: inbound (rx) packet fates and outbound (tx) packet fates.
+        self.rx_clocks = collections.deque(maxlen=clock_rows)   # [[window, [fate,...], count]]
+        self.tx_clocks = collections.deque(maxlen=clock_rows)
         self.totals = ""
         self._lock = threading.Lock()
         self._live = None
@@ -61,32 +70,44 @@ class Dashboard:
         with self._lock:
             self.alerts.append(text)
 
-    def record(self, window, fate, rx=None, cln=None, tx=None):
-        with self._lock:
-            if not self.clocks or self.clocks[-1][0] != window:
-                self.clocks.append([window, [], rx, cln, tx])
-            row = self.clocks[-1]
-            row[1].append(fate)
-            if rx is not None:
-                row[2], row[3] = rx, cln
-            if tx is not None:
-                row[4] = tx
+    @staticmethod
+    def _rec(clocks, window, fate, count):
+        if not clocks or clocks[-1][0] != window:
+            clocks.append([window, [], count])
+        row = clocks[-1]
+        row[1].append(fate)
+        if count is not None:
+            row[2] = count
 
-    def set_rate(self, window, rx, cln, tx=None):
+    @staticmethod
+    def _set(clocks, window, count):
+        for row in clocks:
+            if row[0] == window:
+                row[2] = count
+                break
+
+    def record(self, window, fate, count=None):            # inbound (rx) packet fate
         with self._lock:
-            for row in self.clocks:
-                if row[0] == window:
-                    row[2], row[3] = rx, cln
-                    if tx is not None:
-                        row[4] = tx
-                    break
+            self._rec(self.rx_clocks, window, fate, count)
+
+    def record_tx(self, window, fate, count=None):          # outbound (tx) packet fate
+        with self._lock:
+            self._rec(self.tx_clocks, window, fate, count)
+
+    def set_rate(self, window, rx, cln=None, tx=None):      # final inbound count for a window
+        with self._lock:
+            self._set(self.rx_clocks, window, rx)
+
+    def set_tx_rate(self, window, tx):                      # final outbound count for a window
+        with self._lock:
+            self._set(self.tx_clocks, window, tx)
 
     def set_totals(self, text):
         with self._lock:
             self.totals = text
 
     # ---- rendering ----
-    def _clock_row(self, window, fates, rx, cln, tx=None):
+    def _clock_row(self, window, fates, count, label):
         line = Text(f"{int(window):>5}s ", style="bold")
         for f in fates[:GAME_RATE]:
             sym, style = FATES.get(f, ("?", "white"))
@@ -94,11 +115,14 @@ class Dashboard:
         for _ in range(GAME_RATE - len(fates)):
             sym, style = FATES["pending"]
             line.append(sym, style=style)
-        got = rx if rx is not None else len(fates)
-        line.append(f"  rx {got}/{GAME_RATE}", style=("red" if got < 40 else "white"))
-        if tx is not None:
-            line.append(f"  tx {tx}/{GAME_RATE}", style=("red" if tx < 40 else "white"))
+        got = count if count is not None else len(fates)
+        line.append(f"  {label} {got}/{GAME_RATE}", style=("red" if got < 40 else "white"))
         return line
+
+    def _clock_panel(self, clocks, label, legend, title):
+        rows = Group(*[self._clock_row(w, f, c, label) for w, f, c in clocks]) if clocks \
+            else Text("(waiting for a match)", style="grey37")
+        return Panel(Group(rows, Text(legend, style="grey37")), title=title, title_align="left")
 
     def render(self):
         with self._lock:
@@ -122,20 +146,19 @@ class Dashboard:
             if self.buffer_stats:
                 bt.add_row(Text("", style=""), Text(self.buffer_stats, style="grey37"))
 
-            clock = Group(*[self._clock_row(*row) for row in self.clocks]) if self.clocks \
-                else Text("(waiting for a match)", style="grey37")
+            rx_panel = self._clock_panel(self.rx_clocks, "rx", RX_LEGEND, "rx clock windows (54/s)")
+            tx_panel = self._clock_panel(self.tx_clocks, "tx", TX_LEGEND, "tx clock windows (54/s)")
 
             alerts = Group(*[Text(a, style="bold yellow") for a in self.alerts]) if self.alerts \
                 else Text("(none)", style="grey37")
 
             header = Text(f"eFootball anti-cheat {self.version}   {self.flags}", style="bold white")
-            legend = Text("  ✓ delivered   R re-sequenced   H held/late   F filled   ✗ dropped   · not yet",
-                          style="grey37")
             return Group(
                 header,
                 Panel(tt, title="packets", title_align="left", height=min(len(self.trace) + 4, 18)),
                 Panel(bt, title="reorder buffer", title_align="left"),
-                Panel(Group(clock, legend), title="clock windows (54/s)", title_align="left"),
+                rx_panel,
+                tx_panel,
                 Panel(alerts, title="alerts", title_align="left"),
                 Text(self.totals, style="grey58"),
             )
