@@ -87,7 +87,14 @@ def run(args, classifier):
 
     def _tr(left, middle, right):
         # One packet, three panes: what came in | what we made of it | what went to the game.
-        logging.info("TRACE %-40s | %-42s | %s", left, middle, right)
+        logging.info("%-14s | %-22s | %s", left, middle, right)
+
+    def _diag(decision):
+        # Concise middle pane: action + elapsed only (seq is already in the left pane).
+        r = decision.result
+        if r is None or not r.types:
+            return "clean"
+        return f"{_block_label(getattr(r, 'anomaly_type', None))} ({r.elapsed_ms:.0f}ms)"
 
     def _seqlist(pkts):
         s = [_seqof(bytes(p.payload)) for p in pkts]
@@ -194,8 +201,8 @@ def run(args, classifier):
                     decision = engine.process(payload, inbound, flow, now)
                     if trace:
                         sq = _seqof(payload)
-                        left = (f"{'IN ' if inbound else 'OUT'} {payload[:2].hex()} "
-                                f"{('seq=%-6d' % sq) if sq is not None else 'seq=  -   '} {len(payload)}B")
+                        left = (f"seq={sq} {len(payload)}B" if sq is not None
+                                else f"{'in' if inbound else 'out'} {len(payload)}B")
                     if repair:          # flush any gaps that have waited past the deadline
                         for flow_k, buf in buffers.items():
                             flushed = buf.expire(now)
@@ -328,7 +335,7 @@ def run(args, classifier):
                                           label, decision.result.sequence, len(ready), len(buf.held),
                                           decision.describe())
                         if trace:
-                            mid = decision.describe() if decision.result.types else "clean, in order"
+                            mid = _diag(decision)
                             if not ready:
                                 right = f"held (reorder gap, {len(buf.held)} waiting)"
                             elif smooth:
@@ -347,19 +354,19 @@ def run(args, classifier):
                                 "Detected inbound anomaly (monitor-only, allowed through): %s",
                                 decision.describe(),
                             )
-                        if trace: _tr(left, decision.describe(), "sent (monitor-only, not dropped)")
+                        if trace: _tr(left, _diag(decision), "sent (monitor-only, not dropped)")
                         divert.send(packet)
                     elif decision.drop:
                         blocked += 1
                         label = _block_label(getattr(decision.result, "anomaly_type", None))
                         if not trace:
                             logging.debug("Blocked inbound %s anomaly: %s", label, decision.describe())
-                        if trace: _tr(left, decision.describe(), f"DROPPED (blocked {label})")
+                        if trace: _tr(left, _diag(decision), f"DROPPED (blocked {label})")
                     else:
                         allowed += 1
                         if not trace:
                             logging.debug("Allowed through (drop-limit reached — not dropping too many in a row): %s", decision.describe())
-                        if trace: _tr(left, decision.describe(), "sent (drop-limit reached)")
+                        if trace: _tr(left, _diag(decision), "sent (drop-limit reached)")
                         divert.send(packet)
                 except Exception:
                     logging.exception("Error while processing a packet; letting it through unchanged.")

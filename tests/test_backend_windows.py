@@ -102,12 +102,10 @@ class WindowsBackendTests(unittest.TestCase):
         pkts.append(packet(1 + 100 / 54 + 0.30, p2p(101)))   # a HOLD, delivered by repair
         with self.assertLogs(level="INFO") as logs:
             run(pkts, repair_reorder=True, trace=True)
-        trace_lines = [l for l in logs.output if "TRACE" in l]
-        self.assertTrue(trace_lines)
-        # every trace line has the three panes
-        self.assertTrue(all(l.count("|") >= 2 for l in trace_lines))
-        # the HOLD packet shows its diagnosis in the middle and its delivery on the right
-        self.assertTrue(any("HOLD" in l and "delivered seq 101" in l for l in trace_lines))
+        # the HOLD packet shows seq + size (left), action + elapsed (middle), delivery (right)
+        hold = [l for l in logs.output if "seq=101" in l and "HOLD" in l and "delivered seq 101" in l]
+        self.assertTrue(hold)
+        self.assertGreaterEqual(hold[0].count("|"), 2)   # three panes
 
     def test_manipulation_spike_is_flagged_on_rate_collapse(self):
         pkts = [packet(1 + i / 54, p2p(i)) for i in range(100)]   # activate p2p
