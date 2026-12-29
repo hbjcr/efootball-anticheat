@@ -47,12 +47,13 @@ A sequence more than 256 behind the newest, or 10 consecutive steps counting up 
 
 **Kick-off / half-time (fast re-arm):** inspection used to drop at any 3 s silence and re-warm over 100 packets, so the start of a match and the second-half kickoff — where cheaters manipulate hardest — passed through a ~2 s blind window. A flow that was a confirmed match and resumes within 120 s with its game sequence *continuing* now re-arms after 10 packets instead of 100, so the second half is inspected from the first packet. A genuinely new match resets its sequence and still warms up normally (that's the gate that keeps the long window safe). Applies to both p2p and client-server.
 
-**Per-packet trace (`--trace`):** one line per packet in three panes — `[received] | [diagnosis + decision] | [sent to the game]` — so you can see exactly what the tool does with every packet (deliver, hold, re-sequence, drop, pace, fill). Very verbose (~100 lines/s) — redirect to a file: `… --trace > trace.log 2>&1`. It replaces the per-event debug lines while on. Example:
-```
-TRACE IN  0000 seq=101    16B | p2p HOLD seq=101 elapsed=300.0ms      | delivered seq 101
-TRACE IN  0000 seq=103    16B | clean, in order                       | held (reorder gap, 1 waiting)
-TRACE IN  0000 seq=102    16B | p2p REORDER seq=102 elapsed=10.0ms     | re-sequenced seq 102,103
-```
+**Live dashboard (`--dashboard`, needs `rich`):** a redrawing full-screen view of what the tool is doing, in four regions:
+- **packets** — recent packets as `seq | action (elapsed) | sent to game`;
+- **reorder buffer** — the next expected sequence and the sorted held queue (`seq → waited ms`), so you watch reorders slot into place and HOLD/SLIP holds and fills come and go, live;
+- **clock windows** — the last few one-second windows as 54 cells, each a packet's fate (`✓` delivered, `R` re-sequenced, `H` held/late, `F` filled, `✗` dropped, `·` not yet), with the per-second `rx/cln` rate (red when it collapses);
+- **alerts** (spike / cheat-signature / anomaly notices) and a totals footer.
+
+Rendering runs on a background thread so it stays off the packet hot path. Install `rich` (`pip install rich`); if it's missing, `--dashboard` falls back to a scrolling three-pane trace (`seq=101 16B | HOLD (300ms) | delivered seq 101`).
 
 **Manipulation spikes:** when inbound collapses well below 54/s while still flowing (0 < rate < 40/s), the tool logs `manipulation spike: inbound dropped to N/s — opponent ramping up` once on entry and clears on recovery — flagging the exact moment an opponent dials the cheat up mid-match (the "my players suddenly seize up" moment).
 

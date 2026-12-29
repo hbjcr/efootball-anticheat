@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.0-beta.9 — 2026-12-29
+
+* **`--dashboard` (alias `--trace`): live terminal dashboard (needs `rich`).** Replaces the scrolling
+  per-packet trace with a redrawing full-screen view of four regions:
+  - **packets** — recent packets as `seq | action (elapsed) | sent to game` (trimmed per feedback:
+    seq lives only in the left pane, no match-type/redundant-seq in the middle);
+  - **reorder buffer** — the next expected sequence and the sorted held queue (`seq → waited ms`), so
+    reorders slotting into place, HOLD/SLIP holds and synthesised fills are visible live;
+  - **clock windows** — the last few one-second windows as 54 cells, each a packet's fate
+    (`✓` delivered, `R` re-sequenced, `H` held/late, `F` filled, `✗` dropped, `·` not yet), with the
+    per-second `rx/cln` rate (red when it collapses);
+  - **alerts** — spike / cheat-signature / anomaly-type notices — and a totals footer.
+  Rendering runs on a background thread off the packet hot path; console logging is silenced while the
+  dashboard owns the terminal. If `rich` isn't installed it falls back to the scrolling three-pane trace.
+
 ## 0.1.0-beta.8 — 2026-12-29
 
 * **Kick-off / half-time mitigation: fast re-arm on a continuing sequence.** A match that pauses for

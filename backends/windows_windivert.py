@@ -72,7 +72,16 @@ def run(args, classifier):
     fill_gaps = getattr(args, "fill_gaps", False) and repair   # EXPERIMENTAL
     smooth = getattr(args, "smooth", False) and repair         # EXPERIMENTAL playout buffer
     smooth_depth = getattr(args, "smooth_depth_ms", 37)
-    trace = getattr(args, "trace", False)
+    want_dash = getattr(args, "dashboard", False)
+    dash = None
+    if want_dash:
+        try:
+            from dashboard import Dashboard
+            dash = Dashboard()
+        except Exception:
+            logging.warning("the dashboard needs the 'rich' package (pip install rich); "
+                            "falling back to the scrolling per-packet trace")
+    trace = want_dash and dash is None   # plain scrolling trace only as a fallback when rich is absent
 
     def _seqof(payload):
         # Decode the game sequence for the trace panes (p2p plain, C-S obfuscated).
@@ -95,6 +104,28 @@ def run(args, classifier):
         if r is None or not r.types:
             return "clean"
         return f"{_block_label(getattr(r, 'anomaly_type', None))} ({r.elapsed_ms:.0f}ms)"
+
+    def _alert(msg):
+        # A notable event: onto the dashboard's alert pane, or the log when there's no dashboard.
+        if dash:
+            dash.alert(msg)
+        else:
+            logging.warning(msg)
+
+    def _fate(decision, dropped=False):
+        if dropped:
+            return "drop"
+        t = decision.result.types if decision.result is not None else None
+        if not t:
+            return "clean"
+        return "reorder" if "REORDER" in t else "hold"
+
+    def _emit(sq, size, mid, right):
+        # One packet's trace row → the dashboard, or the scrolling fallback. No-op otherwise.
+        if dash:
+            dash.add_trace(sq if sq is not None else "-", mid, right)
+        elif trace:
+            _tr(f"seq={sq} {size}B" if sq is not None else f"{size}B", mid, right)
 
     def _seqlist(pkts):
         s = [_seqof(bytes(p.payload)) for p in pkts]
@@ -187,6 +218,17 @@ def run(args, classifier):
         logging.info("key — rx/cln inbound recv/clean · tx outbound sent (each /54 a sec) · "
                      "chk/blk/psd checked/blocked/passed · rl limiter-trimmed · lim limiter")
     logging.debug("WinDivert capture filter %r, driver priority %d", expression, PRIORITY)
+    _saved_handlers = None
+    if dash:
+        dash.version = f"v{__version__}"
+        dash.flags = blocking + extras
+        _root_logger = logging.getLogger()
+        _saved_handlers = _root_logger.handlers[:]
+        # The full-screen dashboard owns the terminal; silence console logging so it isn't corrupted
+        # (keep file handlers). Notable events go to the dashboard's alert pane instead.
+        _root_logger.handlers = [h for h in _saved_handlers
+                                 if isinstance(h, logging.FileHandler) or not isinstance(h, logging.StreamHandler)]
+        dash.start()
     try:
         with pydivert.WinDivert(expression, priority=PRIORITY) as divert:
             for packet in divert:
@@ -199,24 +241,22 @@ def run(args, classifier):
                     inbound = bool(packet.is_inbound)
                     now = arrival(packet)
                     decision = engine.process(payload, inbound, flow, now)
-                    if trace:
-                        sq = _seqof(payload)
-                        left = (f"seq={sq} {len(payload)}B" if sq is not None
-                                else f"{'in' if inbound else 'out'} {len(payload)}B")
+                    win = engine.rate.window(now)
+                    sq = _seqof(payload) if (dash or trace) else None
                     if repair:          # flush any gaps that have waited past the deadline
                         for flow_k, buf in buffers.items():
                             flushed = buf.expire(now)
-                            if trace and flushed:
-                                _tr("(timer)", "reorder gap waited past deadline", "release seq " + _seqlist(flushed))
+                            if (dash or trace) and flushed:
+                                _emit("↻", 0, "reorder gap past deadline", "release seq " + _seqlist(flushed))
                             _deliver(flow_k, flushed, now)
                     if smooth:           # release any packets whose paced slot has arrived
                         for flow_k, sb in smoothers.items():
                             due = sb.due(now)
-                            if trace and due:
-                                _tr("(timer)", "playout slot arrived", "release seq " + _seqlist(due))
+                            if (dash or trace) and due:
+                                _emit("↻", 0, "playout slot arrived", "release seq " + _seqlist(due))
                             for q in due:
                                 divert.send(q)
-                    status_window = engine.rate.window(now)
+                    status_window = win
                     if status_window is not None and status_window != last_status_window:
                         last_status_window = status_window
                         received, clean = engine.rate.current
@@ -225,8 +265,8 @@ def run(args, classifier):
                         # Announce once on entry; clear when the rate recovers.
                         if 0 < received < SPIKE_FLOOR and not in_spike:
                             in_spike = True
-                            logging.warning("manipulation spike: inbound dropped to %d/s (expected %d) — "
-                                            "opponent ramping up", received, GAME_RATE)
+                            _alert(f"manipulation spike: inbound dropped to {received}/s "
+                                   f"(expected {GAME_RATE}) — opponent ramping up")
                         elif in_spike and received >= GAME_RATE - 4:
                             in_spike = False
                         outbound = engine.outbound_packets_per_second(now, completed=True)
@@ -234,7 +274,12 @@ def run(args, classifier):
                         # completed window minus what the limiter dropped in it.
                         sent = max(0, outbound - outbound_dropped.get(status_window - 1, 0))
                         lim = "ON" if getattr(args, "limit_outbound", False) else "OFF"
-                        if repair:
+                        if dash:
+                            # The dashboard shows the rate on the completed clock row and the totals
+                            # footer, live — no scrolling status line or heartbeat.
+                            dash.set_rate(status_window - 1, received, clean)
+                            dash.set_totals(totals())
+                        elif repair:
                             rep = sum(b.repaired for b in buffers.values())
                             lost = sum(b.lost for b in buffers.values())
                             worst = max((b.max_hold_ms for b in buffers.values()), default=0.0)
@@ -263,9 +308,9 @@ def run(args, classifier):
                             )
                         # A scrolling heartbeat so the log file (where the in-place
                         # status line does not persist) shows processing is ongoing.
-                        if last_summary_window is None:
+                        if not dash and last_summary_window is None:
                             last_summary_window = status_window
-                        elif status_window - last_summary_window >= SUMMARY_EVERY:
+                        elif not dash and status_window - last_summary_window >= SUMMARY_EVERY:
                             last_summary_window = status_window
                             logging.info("inspecting — %s", totals())
                     if decision.rate_limited:
@@ -276,7 +321,7 @@ def run(args, classifier):
                             if not trace and window != last_rate_limit_log_window:
                                 last_rate_limit_log_window = window
                                 logging.debug("limiter: outbound at budget %d/s (monitor-only, nothing dropped)", budget)
-                            if trace: _tr(left, f"outbound at budget {budget}/s (monitor)", "sent (not trimmed)")
+                            _emit(sq, len(payload), f"limiter @{budget}/s (monitor)", "sent (not trimmed)")
                             divert.send(packet)
                         else:
                             rate_limited += 1
@@ -286,10 +331,10 @@ def run(args, classifier):
                                 last_rate_limit_log_window = window
                                 logging.debug("limiter: outbound trimmed to budget %d/s out of %d/s",
                                               budget, engine.outbound_packets_per_second(now))
-                            if trace: _tr(left, f"outbound over budget {budget}/s", "DROPPED (limiter)")
+                            _emit(sq, len(payload), f"limiter @{budget}/s", "DROPPED (limiter)")
                         continue
                     if decision.mode is None:
-                        if trace: _tr(left, "not in a match / non-game packet", "sent unchanged")
+                        _emit(sq, len(payload), "not in a match / non-game", "sent unchanged")
                         divert.send(packet)
                         continue
                     if inbound:          # chk counts inbound game packets inspected, not outbound
@@ -303,7 +348,10 @@ def run(args, classifier):
                         detected[label] += 1
                         if label not in seen_types:
                             seen_types.add(label)
-                            logging.info("detecting inbound %s anomalies", label)
+                            if dash:
+                                dash.alert(f"detecting inbound {label} anomalies")
+                            else:
+                                logging.info("detecting inbound %s anomalies", label)
                         # The cheat fingerprint: a client-server packet one sequence behind the
                         # last, arriving at essentially the same instant (an injected adjacent
                         # swap). Konami's relay forwards these unfixed; left alone they pile up on
@@ -314,8 +362,8 @@ def run(args, classifier):
                             thumbprint += 1
                             if not thumbprint_seen:
                                 thumbprint_seen = True
-                                logging.warning("client-server reorder-injection detected — known cheat "
-                                                "signature (sequence swapped, packets delivered together)")
+                                _alert("client-server reorder-injection detected — known cheat "
+                                       "signature (sequence swapped, packets delivered together)")
                     if repair and inbound and decision.result is not None:
                         # Re-sequence instead of dropping: deliver inbound game packets to the
                         # game in order, holding out-of-order ones until the gap fills.
@@ -327,14 +375,19 @@ def run(args, classifier):
                             logging.debug("repair: buffer created for inbound flow, re-sequencing on")
                         ready = buf.offer(decision.result.sequence, packet, now)
                         _deliver(flow, ready, now)
+                        if dash:
+                            held = sorted((s, (now - t) * 1000.0) for s, (it, t) in buf.held.items())
+                            dash.set_buffer(buf.next, held[:12],
+                                            f"repaired {buf.repaired} · lost {buf.lost} · dup {buf.dup}")
+                            dash.record(win, "reorder" if not ready else _fate(decision))
                         # Per-event detail (debug): log every flagged packet — so HOLD/SLIP/BURST,
                         # delivered in order, show up too, not just out-of-order reorders. Clean
                         # in-order packets stay silent to avoid a 54/s flood.
-                        if not trace and decision.result.types:
+                        if not trace and not dash and decision.result.types:
                             logging.debug("repair %s: seq %d delivered %d held %d — %s",
                                           label, decision.result.sequence, len(ready), len(buf.held),
                                           decision.describe())
-                        if trace:
+                        if dash or trace:
                             mid = _diag(decision)
                             if not ready:
                                 right = f"held (reorder gap, {len(buf.held)} waiting)"
@@ -342,31 +395,35 @@ def run(args, classifier):
                                 right = "to playout buffer: seq " + _seqlist(ready)
                             else:
                                 right = ("re-sequenced seq " if len(ready) > 1 else "delivered seq ") + _seqlist(ready)
-                            _tr(left, mid, right)
+                            _emit(sq, len(payload), mid, right)
                         continue
                     if not decision.flagged:
-                        if trace: _tr(left, "clean, in order", "sent unchanged")
+                        if dash: dash.record(win, "clean")
+                        _emit(sq, len(payload), "clean", "sent unchanged")
                         divert.send(packet)
                     elif args.monitor_only:
                         allowed += 1
-                        if not trace:
+                        if dash: dash.record(win, _fate(decision))
+                        if not trace and not dash:
                             logging.debug(
                                 "Detected inbound anomaly (monitor-only, allowed through): %s",
                                 decision.describe(),
                             )
-                        if trace: _tr(left, _diag(decision), "sent (monitor-only, not dropped)")
+                        _emit(sq, len(payload), _diag(decision), "sent (monitor-only, not dropped)")
                         divert.send(packet)
                     elif decision.drop:
                         blocked += 1
                         label = _block_label(getattr(decision.result, "anomaly_type", None))
-                        if not trace:
+                        if dash: dash.record(win, "drop")
+                        if not trace and not dash:
                             logging.debug("Blocked inbound %s anomaly: %s", label, decision.describe())
-                        if trace: _tr(left, _diag(decision), f"DROPPED (blocked {label})")
+                        _emit(sq, len(payload), _diag(decision), f"DROPPED (blocked {label})")
                     else:
                         allowed += 1
-                        if not trace:
+                        if dash: dash.record(win, _fate(decision))
+                        if not trace and not dash:
                             logging.debug("Allowed through (drop-limit reached — not dropping too many in a row): %s", decision.describe())
-                        if trace: _tr(left, _diag(decision), "sent (drop-limit reached)")
+                        _emit(sq, len(payload), _diag(decision), "sent (drop-limit reached)")
                         divert.send(packet)
                 except Exception:
                     logging.exception("Error while processing a packet; letting it through unchanged.")
@@ -375,5 +432,9 @@ def run(args, classifier):
         logging.exception("Packet capture stopped because of an error.")
         raise
     finally:
+        if dash:
+            dash.stop()                                  # leave the alternate screen
+            if _saved_handlers is not None:
+                logging.getLogger().handlers = _saved_handlers   # restore console logging
         logging.info("", extra={"status": True})
         logging.info("Session totals — %s", totals())

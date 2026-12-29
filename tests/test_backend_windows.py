@@ -29,7 +29,7 @@ def cs(seq):
 
 def run(packets, monitor_only=False, block=ALL, max_drop_run=0, limit_outbound=False,
         repair_reorder=False, repair_deadline_ms=50, fill_gaps=False,
-        smooth=False, smooth_depth_ms=37, trace=False):
+        smooth=False, smooth_depth_ms=37, trace=False, dashboard=False):
     sent, clock = [], [0.0]
     priorities.clear()
     class Divert:
@@ -48,7 +48,7 @@ def run(packets, monitor_only=False, block=ALL, max_drop_run=0, limit_outbound=F
                                  max_drop_run=max_drop_run, limit_outbound=limit_outbound,
                                  repair_reorder=repair_reorder, repair_deadline_ms=repair_deadline_ms,
                                  fill_gaps=fill_gaps, smooth=smooth, smooth_depth_ms=smooth_depth_ms,
-                                 trace=trace)
+                                 trace=trace, dashboard=dashboard)
     with mock.patch.dict(sys.modules, {"pydivert": types.SimpleNamespace(WinDivert=Divert)}), \
          mock.patch("time.perf_counter", lambda: clock[0]):
         windows_windivert.run(args, None)
@@ -97,15 +97,23 @@ class WindowsBackendTests(unittest.TestCase):
         self.assertTrue(any("reorder-injection detected" in l for l in logs.output))
         self.assertTrue(any("Session totals" in l and "CHEAT SIGNATURE" in l for l in logs.output))
 
-    def test_trace_emits_one_three_pane_line_per_packet(self):
+    def test_scrolling_trace_fallback_when_rich_unavailable(self):
+        # With --dashboard but rich missing, fall back to the scrolling three-pane trace.
         pkts = self.activated([100])
         pkts.append(packet(1 + 100 / 54 + 0.30, p2p(101)))   # a HOLD, delivered by repair
-        with self.assertLogs(level="INFO") as logs:
-            run(pkts, repair_reorder=True, trace=True)
-        # the HOLD packet shows seq + size (left), action + elapsed (middle), delivery (right)
+        with mock.patch.dict(sys.modules, {"dashboard": None}), self.assertLogs(level="INFO") as logs:
+            run(pkts, repair_reorder=True, dashboard=True)
         hold = [l for l in logs.output if "seq=101" in l and "HOLD" in l and "delivered seq 101" in l]
         self.assertTrue(hold)
-        self.assertGreaterEqual(hold[0].count("|"), 2)   # three panes
+        self.assertGreaterEqual(hold[0].count("|"), 2)       # three panes
+
+    def test_dashboard_run_completes(self):
+        # With rich present (headless in tests), the dashboard path runs end to end without error.
+        pkts = self.activated([100])
+        pkts.append(packet(1 + 100 / 54 + 0.30, p2p(101)))
+        with self.assertLogs(level="INFO") as logs:
+            run(pkts, repair_reorder=True, dashboard=True)
+        self.assertTrue(any("Session totals" in l for l in logs.output))
 
     def test_manipulation_spike_is_flagged_on_rate_collapse(self):
         pkts = [packet(1 + i / 54, p2p(i)) for i in range(100)]   # activate p2p
