@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.0-beta.15 — 2026-12-29
+
+* **Clock windows now reflect the real ~53–55/s jitter instead of forcing 54.** Inbound/outbound run
+  at a nominal 54/s but individual seconds legitimately land on 53, 54 or 55 (a packet within ~1ms of
+  the one-second boundary is counted in the next bucket; a capture confirmed mean 53.85 with 53- and
+  55-seconds pairing up). The dashboard did three things that misrepresented this, now fixed:
+  - a completed 53-second no longer pads with a `·` that read as a dropped packet — the shortfall to
+    nominal is blank; `·` appears only in the still-filling current window (slots not yet arrived);
+  - a 55-/56-second is shown in full (lane widened to 56) instead of being clipped to 54 cells;
+  - the per-second label dropped the `/54` "target" and now reads just the count (`rx 53`), coloured
+    white in the normal band (≥50), yellow on a mild dip (40–49), red on a real collapse (<40).
+  Panel titles now read `(~54/s)` to mark 54 as nominal. No detection-threshold change — the spike
+  detector already keyed on <40, well below the jitter band.
+
 ## 0.1.0-beta.14 — 2026-12-29
 
 * **Two-column dashboard layout.** Packets and buffer now sit side by side, and the rx and tx clock

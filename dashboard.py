@@ -25,7 +25,10 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-GAME_RATE = 54
+GAME_RATE = 54          # nominal rate; real traffic jitters ~53–55/s around it (not a hard target)
+NORMAL_FLOOR = 50       # at/above this a second is healthy jitter; below starts to look like a dip
+COLLAPSE = 40           # below this the second has genuinely collapsed (manipulation/loss)
+LANE = 56               # display lane width — leaves room for a legit 55/56-packet second
 
 # fate key -> (symbol, rich style)
 FATES = {
@@ -116,15 +119,26 @@ class Dashboard:
 
     # ---- rendering ----
     def _clock_row(self, window, fates, count, label):
+        # A completed window (count set) shows exactly the packets that arrived — 53/54/55 are all
+        # normal jitter, so the shortfall-to-nominal is blank, never a "·" that reads as a dropped
+        # packet. Only the still-filling window (count is None) shows "·" for slots not yet arrived.
+        completed = count is not None
         line = Text(f"{int(window):>5}s ", style="bold")
-        for f in fates[:GAME_RATE]:
+        shown = fates[:LANE]
+        for f in shown:
             sym, style = FATES.get(f, ("?", "white"))
             line.append(sym, style=style)
-        for _ in range(GAME_RATE - len(fates)):
-            sym, style = FATES["pending"]
-            line.append(sym, style=style)
+        pad = LANE - len(shown)
+        if pad > 0:
+            if completed:
+                line.append(" " * pad)                       # just shy of nominal — not a miss
+            else:
+                dots = min(pad, max(0, GAME_RATE - len(shown)))
+                line.append("·" * dots, style="grey37")      # still filling
+                line.append(" " * (pad - dots))
         got = count if count is not None else len(fates)
-        line.append(f"  {label} {got}/{GAME_RATE}", style=("red" if got < 40 else "white"))
+        style = "red" if got < COLLAPSE else ("yellow" if got < NORMAL_FLOOR else "white")
+        line.append(f"  {label} {got}", style=style)
         return line
 
     def _clock_panel(self, clocks, label, legend, title):
@@ -176,8 +190,8 @@ class Dashboard:
 
             pkt_panel = Panel(tt, title="packets", title_align="left")
             buf_panel = Panel(Group(*buf_body), title="buffer", title_align="left")
-            rx_panel = self._clock_panel(self.rx_clocks, "rx", RX_LEGEND, "rx clock windows (54/s)")
-            tx_panel = self._clock_panel(self.tx_clocks, "tx", TX_LEGEND, "tx clock windows (54/s)")
+            rx_panel = self._clock_panel(self.rx_clocks, "rx", RX_LEGEND, "rx clock windows (~54/s)")
+            tx_panel = self._clock_panel(self.tx_clocks, "tx", TX_LEGEND, "tx clock windows (~54/s)")
 
             alerts = Group(*[Text(a, style="bold yellow") for a in self.alerts]) if self.alerts \
                 else Text("(none)", style="grey37")

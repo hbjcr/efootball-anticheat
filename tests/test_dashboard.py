@@ -20,13 +20,20 @@ class DashboardTests(unittest.TestCase):
                          "next", "104", "134", "held", "48ms", "missing", "reorder-injection", "CHEAT SIGNATURE 1"):
             self.assertIn(expected, out)
 
-    def test_clock_row_is_54_cells_and_labels_the_rate(self):
+    def test_clock_row_labels_the_count_without_a_hard_54_target(self):
         d = Dashboard()
-        rx = d._clock_row(7, ["clean"], 32, "rx")     # 1 recorded + 53 pending
-        tx = d._clock_row(7, ["clean"], 51, "tx")
-        self.assertIn("rx 32/54", rx.plain)
-        self.assertIn("tx 51/54", tx.plain)
-        self.assertEqual(rx.plain.count("✓") + rx.plain.count("·"), GAME_RATE)
+        # a healthy completed second: 53 or 55 are normal jitter, shown as the count, no "/54"
+        row53 = d._clock_row(7, ["clean"] * 53, 53, "rx")
+        self.assertIn("rx 53", row53.plain)
+        self.assertNotIn("/54", row53.plain)
+        self.assertNotIn("·", row53.plain)           # completed window never shows a "missing" dot
+        # a 55-second shows all 55 cells (not clipped to 54) and reads "rx 55"
+        row55 = d._clock_row(8, ["clean"] * 55, 55, "rx")
+        self.assertEqual(row55.plain.count("✓"), 55)
+        self.assertIn("rx 55", row55.plain)
+        # the still-filling window (count None) does show pending dots
+        filling = d._clock_row(9, ["clean"] * 20, None, "rx")
+        self.assertIn("·", filling.plain)
 
     def test_rx_and_tx_are_independent_tracks(self):
         d = Dashboard()
@@ -36,8 +43,8 @@ class DashboardTests(unittest.TestCase):
         d.record_tx(44, "clean"); d.record_tx(44, "suppressed")
         d.set_tx_rate(44, 2)
         out = d.render_str(width=108)
-        self.assertIn("rx 3/54", out)
-        self.assertIn("tx 2/54", out)
+        self.assertIn("rx 3", out)
+        self.assertIn("tx 2", out)
         self.assertIn("S suppressed", out)        # tx legend
         self.assertIn("✗ dropped", out)           # rx legend
         self.assertEqual(len(d.rx_clocks), 1)
