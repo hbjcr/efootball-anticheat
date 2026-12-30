@@ -134,6 +134,25 @@ class WindowsBackendTests(unittest.TestCase):
         self.assertEqual(fates.get(105), "hold")
         self.assertNotIn("reorder", (fates.get(104), fates.get(105)))
 
+    def test_buffer_marks_resequenced_packets_and_records_processing_time(self):
+        # A packet held out of order and then delivered must show as "reorder" (corrected) in the
+        # buffer, with a non-zero in-tool processing time; an in-order one shows "sent".
+        buffers = []
+        class SpyDash:
+            def __init__(self, *a, **k): pass
+            def __setattr__(self, k, v): object.__setattr__(self, k, v)
+            def set_buffer(self, next_seq, rows, note="", stats=""): buffers.append(list(rows))
+            def __getattr__(self, name): return lambda *a, **k: None
+        # activate; deliver 100-102; hold 104,105 (103 missing); then 103 fills the gap in time
+        pkts = self.activated([100, 101, 102, 104, 105, 103])
+        with mock.patch("dashboard.Dashboard", SpyDash):
+            run(pkts, repair_reorder=True, dashboard=True)
+        last = {row[0]: row for rows in buffers for row in rows}  # newest status per seq
+        self.assertEqual(last[104][3], "reorder")        # was held, then re-sequenced
+        self.assertEqual(last[105][3], "reorder")
+        self.assertEqual(last[100][3], "sent")           # straight passthrough
+        self.assertGreater(last[104][4], 0)              # took > 0 (it waited in the buffer)
+
     def test_manipulation_spike_is_flagged_on_rate_collapse(self):
         pkts = [packet(1 + i / 54, p2p(i)) for i in range(100)]   # activate p2p
         seq = 100

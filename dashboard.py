@@ -163,12 +163,15 @@ class Dashboard:
             if clocks else Text("(waiting for a match)", style="grey37")
         return Panel(Group(rows, Text(legend, style="grey37")), title=title, title_align="left")
 
-    # status key for a buffer row -> (style, note)
+    # buffer-row status -> (symbol, style). "sent" = passed through untouched; the rest mark an
+    # action the tool took on the packet.
     _BUF = {
-        "sent": ("✓", "green"),
-        "held": ("⏳", "cyan"),
-        "fill": ("F", "magenta"),
-        "drop": ("✗", "red"),
+        "sent":    ("✓ sent",       "green"),
+        "hold":    ("H held-late",  "cyan"),      # a late (HOLD) packet delivered in order
+        "reorder": ("R re-seq",     "yellow"),    # was held out of order, re-sequenced (corrected)
+        "held":    ("⏳ holding",    "cyan"),      # still waiting for an earlier seq
+        "fill":    ("F filled",     "magenta"),   # synthesised stand-in
+        "drop":    ("✗ dropped",    "red"),
     }
 
     def render(self):
@@ -187,16 +190,18 @@ class Dashboard:
             bt.add_column("second", justify="right", no_wrap=True)
             bt.add_column("pkt", justify="right", no_wrap=True)
             bt.add_column("status", no_wrap=True)
+            bt.add_column("took", justify="right", no_wrap=True)
             if self.buffer_rows:
-                for seq, second, slot, status, waited in self.buffer_rows:
+                for seq, second, slot, status, took in self.buffer_rows:
                     sym, style = self._BUF.get(status, ("·", "grey37"))
-                    tag = sym if status != "held" else f"{sym} {waited:.0f}ms"
+                    took_s = "-" if took is None else f"{took:.0f}ms"
                     bt.add_row(str(seq),
                                "-" if second is None else str(second),
                                "-" if slot is None else str(slot),
-                               Text(tag, style=style))
+                               Text(sym, style=style),
+                               Text(took_s, style="grey58"))
             else:
-                bt.add_row("-", "-", "-", Text("(empty — in order)", style="grey37"))
+                bt.add_row("-", "-", "-", Text("(empty — in order)", style="grey37"), "-")
             nxt = "-" if self.buffer_next is None else str(self.buffer_next)
             buf_head = Text("next → ", style="bold").append(nxt, style="bold green")
             buf_body = [buf_head, bt]

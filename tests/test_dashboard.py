@@ -73,6 +73,21 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(len(d.rx_clocks), 1)
         self.assertEqual(len(d.tx_clocks), 1)
 
+    def test_buffer_status_shows_action_and_took_column(self):
+        d = Dashboard()
+        rows = [(100, 5, 1, "sent", 0.2),          # untouched passthrough
+                (101, 5, 2, "hold", 1.0),          # HOLD anomaly delivered in order
+                (102, 5, 3, "reorder", 47.0),      # was held, re-sequenced (corrected)
+                (103, 5, 4, "fill", None),         # synthesised
+                (104, 5, 5, "held", 22.0)]         # still waiting
+        d.set_buffer(105, rows)
+        out = d.render_str(width=160)
+        self.assertIn("took", out)                 # the new processing-time column header
+        self.assertIn("re-seq", out)               # a corrected packet is marked, not shown as sent
+        self.assertIn("held-late", out)
+        self.assertIn("47ms", out)                 # its in-tool processing time
+        self.assertIn("22ms", out)
+
     def test_buffer_empty_renders(self):
         d = Dashboard()
         d.set_buffer(None, [])

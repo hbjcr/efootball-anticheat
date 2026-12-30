@@ -143,29 +143,43 @@ def run(args, classifier):
     buffers = {}            # inbound flow -> ReorderBuffer, when --repair is on
     smoothers = {}          # inbound flow -> SmoothBuffer, when --smooth is on
     jitter = {}             # inbound flow -> JitterMonitor (detection only, every mode)
-    # Buffer-pane bookkeeping (dashboard only): where each inbound seq arrived, and the delivered tail.
+    # Buffer-pane bookkeeping (dashboard only): where/when each inbound seq arrived, what the buffer
+    # did with it, and the delivered tail with per-packet in-tool processing time.
     arr_coord = {}          # unwrapped seq -> (second, slot) it arrived in
+    arr_time = {}           # unwrapped seq -> arrival time (to measure time spent in the tool)
+    fate_of = {}            # unwrapped seq -> what the buffer did: clean/hold/reorder/fill/held/drop
     arr_state = {"win": None, "slot": 0}
     BUFFER_ROWS = 14                   # fill the pane to roughly match the packets pane
-    delivered_tail = deque(maxlen=BUFFER_ROWS)  # recently delivered unwrapped seqs, in order
+    delivered_tail = deque(maxlen=BUFFER_ROWS)  # recently delivered (seq, took_ms), in order
+
+    def _mark_delivered(s, now):
+        # Called when seq s leaves the buffer. A packet that had been held is now re-sequenced
+        # (a correction); one with no arrival record is a synthesised fill. Record how long it
+        # spent in the tool (arrival -> delivery).
+        if arr_coord.get(s) is None:
+            fate_of[s] = "fill"
+        elif fate_of.get(s) == "held":
+            fate_of[s] = "reorder"
+        delivered_tail.append((s, (now - arr_time.get(s, now)) * 1000.0))
 
     def _buffer_view(buf, deadline_ms, now):
         # Build the buffer pane: recently-delivered tail + the held array, each with its arrival
-        # second/slot, plus a gap/deadline note. Held is shown first (it's the actionable part);
-        # the rest of the pane is filled with delivered history so the space isn't wasted.
+        # second/slot, the action taken (status), and time spent in the tool. Held is shown first
+        # (it's the actionable part); the rest fills with delivered history so space isn't wasted.
         rows = []
         nxt = buf.next
         held = sorted(buf.held)
         held_rows = held[:BUFFER_ROWS]
         n_deliv = max(0, BUFFER_ROWS - len(held_rows))
         if nxt is not None:
-            for s in list(delivered_tail)[-n_deliv:]:
+            for s, took in list(delivered_tail)[-n_deliv:]:
                 sec, slot = arr_coord.get(s, (None, None))
-                rows.append((s, sec, slot, "sent" if s in arr_coord else "fill", None))
+                status = fate_of.get(s, "sent")
+                rows.append((s, sec, slot, "sent" if status == "clean" else status, took))
         for s in held_rows:
             sec, slot = arr_coord.get(s, (None, None))
             item, t = buf.held[s]
-            rows.append((s, sec, slot, "held", (now - t) * 1000.0))
+            rows.append((s, sec, slot, "held", (now - t) * 1000.0))   # time held so far
         note = ""
         if held and nxt is not None and held[0] > nxt:
             missing = held[0] - nxt
@@ -418,28 +432,20 @@ def run(args, classifier):
                                 fill=_fill_packet if fill_gaps else None)
                             logging.debug("repair: buffer created for inbound flow, re-sequencing on")
                         useq = decision.result.sequence
-                        if dash:                       # record where this seq arrived: second + slot
+                        if dash:                       # record where and when this seq arrived
                             if win != arr_state["win"]:
                                 arr_state["win"], arr_state["slot"] = win, 0
                             arr_state["slot"] += 1
                             arr_coord[useq] = (win, arr_state["slot"])
+                            arr_time[useq] = now
                             if len(arr_coord) > 400:
                                 for s in sorted(arr_coord)[:-300]:
-                                    del arr_coord[s]
+                                    arr_coord.pop(s, None); arr_time.pop(s, None); fate_of.pop(s, None)
                         prev_next = buf.next
                         prev_dup = buf.dup
                         ready = buf.offer(useq, packet, now)
                         _deliver(flow, ready, now)
                         if dash:
-                            if prev_next is not None and buf.next > prev_next:
-                                for s in range(max(prev_next, buf.next - 5), buf.next):
-                                    delivered_tail.append(s)
-                            elif prev_next is None and buf.next is not None:
-                                delivered_tail.append(buf.next - 1)
-                            nxt, rows, note = _buffer_view(buf, deadline * 1000.0, now)
-                            dash.set_buffer(nxt, rows, note,
-                                            f"repaired {buf.repaired} · lost {buf.lost} · "
-                                            f"dup {buf.dup} · filled {buf.filled}")
                             # Clock cell = what the buffer did with THIS packet. offer() returns an
                             # empty list for two different reasons: a duplicate it dropped, or a clean
                             # packet it held ahead of a gap. Distinguish them (a held clean packet is
@@ -452,6 +458,19 @@ def run(args, classifier):
                                 fate = "hold"                   # held, waiting for an earlier seq
                             dash.record(win, fate, seq=useq)
                             _packet(useq, _decision(decision))
+                            # Buffer disposition for THIS packet (⏳ "held" while still waiting).
+                            fate_of[useq] = "held" if (fate == "hold" and not ready) else fate
+                            # Record deliveries from this offer with their in-tool processing time;
+                            # _mark_delivered upgrades any that had been held to "reorder" (corrected).
+                            if prev_next is not None and buf.next > prev_next:
+                                for s in range(max(prev_next, buf.next - BUFFER_ROWS), buf.next):
+                                    _mark_delivered(s, now)
+                            elif prev_next is None and buf.next is not None:
+                                _mark_delivered(buf.next - 1, now)
+                            nxt, rows, note = _buffer_view(buf, deadline * 1000.0, now)
+                            dash.set_buffer(nxt, rows, note,
+                                            f"repaired {buf.repaired} · lost {buf.lost} · "
+                                            f"dup {buf.dup} · filled {buf.filled}")
                         # Per-event detail (debug): log every flagged packet — so HOLD/SLIP/BURST,
                         # delivered in order, show up too, not just out-of-order reorders. Clean
                         # in-order packets stay silent to avoid a 54/s flood.

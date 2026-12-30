@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-beta.20 — 2026-12-30
+
+* **Buffer status now shows the action taken on each packet.** Previously everything delivered read
+  `✓ sent`, whether it was passed through untouched or corrected. Now the status distinguishes:
+  `✓ sent` (untouched), `H held-late` (a late/HOLD packet delivered in order), `R re-seq` (held out of
+  order then re-sequenced — a correction), `F filled` (synthesised stand-in), `⏳ holding` (still
+  waiting), `✗ dropped`. So a corrected packet no longer looks like an untouched one.
+* **New `took` column in the buffer** — how long each packet spent inside the tool, from first received
+  to delivered. ~0 ms for a straight passthrough, the hold duration for a re-sequenced or still-held
+  packet, `-` for a synthesised fill. Backend tracks each seq's arrival time and records the
+  processing time at delivery.
+
 ## 0.1.0-beta.19 — 2026-12-30
 
 * **Fixed: held clean packets were mislabelled `R` (reorder) in the rx clock windows.** `buf.offer()`
