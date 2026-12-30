@@ -23,17 +23,27 @@ class DashboardTests(unittest.TestCase):
     def test_clock_row_labels_the_count_without_a_hard_54_target(self):
         d = Dashboard()
         # a healthy completed second: 53 or 55 are normal jitter, shown as the count, no "/54"
-        row53 = d._clock_row(7, ["clean"] * 53, 53, "rx")
+        row53 = d._clock_row(7, ["clean"] * 53, 53, 1001, 1053, "rx")
         self.assertIn("rx 53", row53.plain)
         self.assertNotIn("/54", row53.plain)
         self.assertNotIn("·", row53.plain)           # completed window never shows a "missing" dot
+        self.assertIn("seq 1001–1053", row53.plain)  # first/last sequence this second covered
         # a 55-second shows all 55 cells (not clipped to 54) and reads "rx 55"
-        row55 = d._clock_row(8, ["clean"] * 55, 55, "rx")
+        row55 = d._clock_row(8, ["clean"] * 55, 55, 1054, 1108, "rx")
         self.assertEqual(row55.plain.count("✓"), 55)
         self.assertIn("rx 55", row55.plain)
         # the still-filling window (count None) does show pending dots
-        filling = d._clock_row(9, ["clean"] * 20, None, "rx")
+        filling = d._clock_row(9, ["clean"] * 20, None, 1109, 1128, "rx")
         self.assertIn("·", filling.plain)
+
+    def test_clock_tracks_first_and_last_seq_per_window(self):
+        d = Dashboard()
+        for s in range(2001, 2055):                  # 54 packets, seq 2001..2054
+            d.record(40, "clean", seq=s)
+        d.set_rate(40, rx=54)
+        w, fates, count, first, last = d.rx_clocks[-1]
+        self.assertEqual((first, last), (2001, 2054))
+        self.assertIn("seq 2001–2054", d.render_str(width=220))
 
     def test_rx_and_tx_are_independent_tracks(self):
         d = Dashboard()
@@ -42,9 +52,9 @@ class DashboardTests(unittest.TestCase):
         d.set_rate(43, rx=3)
         d.record_tx(44, "clean"); d.record_tx(44, "suppressed")
         d.set_tx_rate(44, 2)
-        out = d.render_str(width=108)
-        self.assertIn("rx 3", out)
-        self.assertIn("tx 2", out)
+        out = d.render_str(width=220)
+        self.assertIn("rx  3", out)
+        self.assertIn("tx  2", out)
         self.assertIn("S suppressed", out)        # tx legend
         self.assertIn("✗ dropped", out)           # rx legend
         self.assertEqual(len(d.rx_clocks), 1)

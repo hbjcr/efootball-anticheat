@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-beta.16 — 2026-12-29
+
+* **Clock windows now show the first–last sequence number each second covered** (`seq 34580–34632`),
+  on both the rx and tx panes. Lets you read the sequence span per second and spot a gap between
+  consecutive windows at a glance. The backend passes each packet's sequence into the clock record
+  (rx uses the unwrapped sequence, matching the packets/buffer panes; tx uses the outbound wire seq).
+
 ## 0.1.0-beta.15 — 2026-12-29
 
 * **Clock windows now reflect the real ~53–55/s jitter instead of forcing 54.** Inbound/outbound run

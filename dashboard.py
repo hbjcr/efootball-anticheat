@@ -82,13 +82,17 @@ class Dashboard:
             self.alerts.append(text)
 
     @staticmethod
-    def _rec(clocks, window, fate, count):
+    def _rec(clocks, window, fate, count, seq):
         if not clocks or clocks[-1][0] != window:
-            clocks.append([window, [], count])
+            clocks.append([window, [], count, None, None])   # [window, fates, count, first, last]
         row = clocks[-1]
         row[1].append(fate)
         if count is not None:
             row[2] = count
+        if seq is not None:
+            if row[3] is None:
+                row[3] = seq
+            row[4] = seq
 
     @staticmethod
     def _set(clocks, window, count):
@@ -97,13 +101,13 @@ class Dashboard:
                 row[2] = count
                 break
 
-    def record(self, window, fate, count=None):            # inbound (rx) packet fate
+    def record(self, window, fate, count=None, seq=None):   # inbound (rx) packet fate
         with self._lock:
-            self._rec(self.rx_clocks, window, fate, count)
+            self._rec(self.rx_clocks, window, fate, count, seq)
 
-    def record_tx(self, window, fate, count=None):          # outbound (tx) packet fate
+    def record_tx(self, window, fate, count=None, seq=None): # outbound (tx) packet fate
         with self._lock:
-            self._rec(self.tx_clocks, window, fate, count)
+            self._rec(self.tx_clocks, window, fate, count, seq)
 
     def set_rate(self, window, rx, cln=None, tx=None):      # final inbound count for a window
         with self._lock:
@@ -118,7 +122,7 @@ class Dashboard:
             self.totals = text
 
     # ---- rendering ----
-    def _clock_row(self, window, fates, count, label):
+    def _clock_row(self, window, fates, count, first, last, label):
         # A completed window (count set) shows exactly the packets that arrived — 53/54/55 are all
         # normal jitter, so the shortfall-to-nominal is blank, never a "·" that reads as a dropped
         # packet. Only the still-filling window (count is None) shows "·" for slots not yet arrived.
@@ -138,12 +142,14 @@ class Dashboard:
                 line.append(" " * (pad - dots))
         got = count if count is not None else len(fates)
         style = "red" if got < COLLAPSE else ("yellow" if got < NORMAL_FLOOR else "white")
-        line.append(f"  {label} {got}", style=style)
+        line.append(f"  {label} {got:>2}", style=style)
+        if first is not None and last is not None:           # first/last sequence this second covered
+            line.append(f"  seq {first}–{last}", style="grey58")
         return line
 
     def _clock_panel(self, clocks, label, legend, title):
-        rows = Group(*[self._clock_row(w, f, c, label) for w, f, c in clocks]) if clocks \
-            else Text("(waiting for a match)", style="grey37")
+        rows = Group(*[self._clock_row(w, f, c, fst, lst, label) for w, f, c, fst, lst in clocks]) \
+            if clocks else Text("(waiting for a match)", style="grey37")
         return Panel(Group(rows, Text(legend, style="grey37")), title=title, title_align="left")
 
     # status key for a buffer row -> (style, note)
