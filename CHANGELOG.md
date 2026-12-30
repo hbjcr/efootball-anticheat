@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0-beta.19 — 2026-12-30
+
+* **Fixed: held clean packets were mislabelled `R` (reorder) in the rx clock windows.** `buf.offer()`
+  returns an empty list in two different cases — a packet held ahead of a gap, and a duplicate it
+  dropped — and both were being stamped `reorder`. A clean packet held waiting for an earlier sequence
+  now shows `H` (held) and a dropped duplicate shows `✗`, so the clock cell matches the packets pane's
+  decision (a clean-but-held packet no longer reads as a contradictory `Clean`/`R`). `R` is now used
+  only when the engine actually classifies the delivered packet as a REORDER anomaly.
+
 ## 0.1.0-beta.18 — 2026-12-30
 
 * **Alerts are now timestamped with the live inbound position.** Each alert is stamped with the

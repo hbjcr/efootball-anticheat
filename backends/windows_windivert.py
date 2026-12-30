@@ -427,6 +427,7 @@ def run(args, classifier):
                                 for s in sorted(arr_coord)[:-300]:
                                     del arr_coord[s]
                         prev_next = buf.next
+                        prev_dup = buf.dup
                         ready = buf.offer(useq, packet, now)
                         _deliver(flow, ready, now)
                         if dash:
@@ -439,7 +440,17 @@ def run(args, classifier):
                             dash.set_buffer(nxt, rows, note,
                                             f"repaired {buf.repaired} · lost {buf.lost} · "
                                             f"dup {buf.dup} · filled {buf.filled}")
-                            dash.record(win, "reorder" if not ready else _fate(decision), seq=useq)
+                            # Clock cell = what the buffer did with THIS packet. offer() returns an
+                            # empty list for two different reasons: a duplicate it dropped, or a clean
+                            # packet it held ahead of a gap. Distinguish them (a held clean packet is
+                            # not a "reorder") so the cell matches the packets pane's decision.
+                            if ready:
+                                fate = _fate(decision)          # delivered now
+                            elif buf.dup > prev_dup:
+                                fate = "drop"                   # duplicate / too late
+                            else:
+                                fate = "hold"                   # held, waiting for an earlier seq
+                            dash.record(win, fate, seq=useq)
                             _packet(useq, _decision(decision))
                         # Per-event detail (debug): log every flagged packet — so HOLD/SLIP/BURST,
                         # delivered in order, show up too, not just out-of-order reorders. Clean

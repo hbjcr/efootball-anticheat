@@ -115,6 +115,25 @@ class WindowsBackendTests(unittest.TestCase):
             run(pkts, repair_reorder=True, dashboard=True)
         self.assertTrue(any("Session totals" in l for l in logs.output))
 
+    def test_held_clean_packet_is_marked_hold_not_reorder(self):
+        # A clean packet arriving ahead of a gap is HELD; its clock cell must read "hold", not
+        # "reorder" (the bug: offer() returns [] for both a held packet and a dropped duplicate).
+        recorded = []
+        class SpyDash:
+            def __init__(self, *a, **k): pass
+            def __setattr__(self, k, v): object.__setattr__(self, k, v)
+            def record(self, window, fate, count=None, seq=None): recorded.append((seq, fate))
+            def __getattr__(self, name):            # swallow every other dash.* call
+                return lambda *a, **k: None
+        # activate, then deliver 100-102 in order, then 104,105 ahead of the missing 103 (held)
+        pkts = self.activated([100, 101, 102, 104, 105])
+        with mock.patch("dashboard.Dashboard", SpyDash):
+            run(pkts, repair_reorder=True, dashboard=True)
+        fates = dict(recorded)
+        self.assertEqual(fates.get(104), "hold")
+        self.assertEqual(fates.get(105), "hold")
+        self.assertNotIn("reorder", (fates.get(104), fates.get(105)))
+
     def test_manipulation_spike_is_flagged_on_rate_collapse(self):
         pkts = [packet(1 + i / 54, p2p(i)) for i in range(100)]   # activate p2p
         seq = 100
