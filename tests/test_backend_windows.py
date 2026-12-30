@@ -222,6 +222,25 @@ class WindowsBackendTests(unittest.TestCase):
         self.assertTrue(any("tx 56/54" in line for line in status), status)
         self.assertFalse(any("tx 60/54" in line for line in status), status)
 
+    def test_limiter_never_cuts_off_outbound_when_inbound_collapses(self):
+        # Regression (engine level): when the opponent manipulates inbound toward zero, the
+        # clean-inbound budget collapses. The limiter must NOT follow it down and choke our own
+        # outbound — that cut the user off the game (tx 0 in the dashboard). With inbound clean at 0,
+        # all 54 of our outbound packets in a second must still pass (none rate-limited).
+        from engine import Engine, MatchSessionTracker
+        inbound_flow = ("5.6.7.8", 6000, "1.2.3.4", 5000)   # peer -> local
+        outbound_flow = MatchSessionTracker.reverse(inbound_flow)
+        eng = Engine(block_types=frozenset(), limit_outbound=True)
+        for i in range(100):                                  # activate p2p on the inbound flow
+            eng.process(p2p(i), True, inbound_flow, i / 54.0)
+        eng.process(p2p(100), True, inbound_flow, 2.0)        # one counted packet sets rate.start
+        eng.rate.current = (0, 0)                             # <- inbound collapsed to zero clean
+        eng.rate.has_completed = True
+        eng.rate.start = 2.0                                  # keep the outbound inside this second
+        limited = sum(eng.process(p2p(50000 + j), False, outbound_flow, 2.0 + j * 0.001).rate_limited
+                      for j in range(54))
+        self.assertEqual(limited, 0)                          # fix: none choked (old bug: all 54)
+
     def test_totals_are_logged_on_exit(self):
         with self.assertLogs(level="INFO") as logs: run(self.stream(p2p))
         self.assertIn("Session totals — checked 52 · blocked 1", logs.output[-1])

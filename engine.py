@@ -285,12 +285,15 @@ class Engine:
         return sum(count for (flow, second), count in self.outbound_counts.items() if second == bucket)
 
     def outbound_budget(self) -> int:
-        """Outbound budget = last second's clean inbound rate, allowed up to the jitter ceiling (56)
-        so legit 55/56-packet seconds aren't trimmed; it still tracks downward when inbound is
-        manipulated (clean drops)."""
+        """Cap on our own outbound game packets per second. It is clamped to
+        [GAME_RATE, RATE_CEILING] — it only ever trims a genuine flood ABOVE the normal band and
+        NEVER throttles below the nominal send rate. It must not track a reduced inbound downward:
+        when the opponent manipulates (or kills) our inbound, clean drops toward 0, and a budget
+        that followed it down would choke our own outbound and cut us off the game (the limiter
+        mirroring the attack onto us). Flooring at GAME_RATE makes that impossible."""
         if not self.rate.has_completed:
             return RATE_CEILING
-        return min(self.rate.current[1], RATE_CEILING)
+        return max(min(self.rate.current[1], RATE_CEILING), GAME_RATE)
 
     def process(self, payload: bytes, inbound: bool, flow, now: float) -> Decision:
         self.rate.tick(now)

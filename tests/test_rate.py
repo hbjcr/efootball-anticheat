@@ -1,5 +1,5 @@
 import unittest
-from engine import PacketRate, GAME_RATE, RATE_CEILING
+from engine import PacketRate, Engine, GAME_RATE, RATE_CEILING
 
 
 class PacketRateTests(unittest.TestCase):
@@ -22,6 +22,31 @@ class PacketRateTests(unittest.TestCase):
         r.add(0.054, False)              # one anomaly
         r.tick(1.5)
         self.assertEqual(r.current, (54, 53))   # under the cap: untouched
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class OutboundBudgetTests(unittest.TestCase):
+    def _eng(self, clean):
+        eng = Engine(block_types=frozenset(), limit_outbound=True)
+        eng.rate.current = (max(clean, 0), clean)
+        eng.rate.has_completed = True
+        return eng
+
+    def test_budget_is_floored_at_nominal_when_inbound_collapses(self):
+        # A manipulated or dead inbound must never drag the outbound budget below the nominal rate.
+        self.assertEqual(self._eng(0).outbound_budget(), GAME_RATE)    # dead inbound -> 54, not 0
+        self.assertEqual(self._eng(20).outbound_budget(), GAME_RATE)   # throttled down -> floored
+
+    def test_budget_tracks_clean_within_the_jitter_band(self):
+        self.assertEqual(self._eng(55).outbound_budget(), 55)
+        self.assertEqual(self._eng(100).outbound_budget(), RATE_CEILING)
+
+    def test_budget_before_any_window_is_the_ceiling(self):
+        eng = Engine(block_types=frozenset(), limit_outbound=True)
+        self.assertEqual(eng.outbound_budget(), RATE_CEILING)
 
 
 if __name__ == "__main__":

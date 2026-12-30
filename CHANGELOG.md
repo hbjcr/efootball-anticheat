@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-beta.22 — 2026-12-30
+
+* **Critical fix: `--limit-outbound` could cut you off the game.** The outbound budget was the
+  previous second's clean-inbound rate with no floor, so when the opponent manipulated your inbound
+  down toward zero, the budget collapsed with it and the limiter dropped your *own* outbound — at a
+  zero-inbound second it dropped everything (`tx 0` in the dashboard, `limiter-trimmed` climbing),
+  disconnecting you. The budget is now clamped to `[GAME_RATE, RATE_CEILING]` (54–56): it only ever
+  trims a genuine flood **above** the normal band and **never** throttles below the nominal send
+  rate, so a manipulated or dead inbound can no longer choke your outbound. The limiter no longer
+  tracks a reduced inbound downward at all. Regression tests added (engine-level + budget-floor unit
+  tests).
+
 ## 0.1.0-beta.21 — 2026-12-30
 
 * **Buffer header now shows how many packets are waiting** — `next → N    holding M/64 packets`
