@@ -20,6 +20,19 @@ class DashboardTests(unittest.TestCase):
                          "next", "104", "134", "held", "48ms", "missing", "reorder-injection", "CHEAT SIGNATURE 1"):
             self.assertIn(expected, out)
 
+    def test_alerts_are_stamped_with_the_live_inbound_context(self):
+        d = Dashboard()
+        d.record(35, "clean", seq=34655)                 # live rx position
+        d.alert("client-server reorder-injection detected")
+        text, ctx = d.alerts[-1]
+        self.assertEqual(ctx, "sec 35 · seq 34655")
+        out = d.render_str(width=160)
+        self.assertIn("sec 35 · seq 34655", out)
+        # an alert before any packet still renders (no context)
+        d2 = Dashboard()
+        d2.alert("warming up")
+        self.assertEqual(d2.alerts[-1], ("warming up", ""))
+
     def test_clock_row_labels_the_count_without_a_hard_54_target(self):
         d = Dashboard()
         # a healthy completed second: 53 or 55 are normal jitter, shown as the count, no "/54"

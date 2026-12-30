@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.0-beta.18 — 2026-12-30
+
+* **Alerts are now timestamped with the live inbound position.** Each alert is stamped with the
+  second and sequence number current when it fired (`detecting inbound HOLD anomalies [sec 35 · seq
+  34655]`), so a spike or cheat-signature can be placed in time and cross-referenced against the
+  packets pane and the clock-window seq ranges. (Alerts before the first packet simply carry no stamp.)
+* **Buffer pane fills the available height.** It was showing ~5 lines next to the packets pane's 14.
+  It now targets 14 rows — held packets first (the actionable part), then recent delivered history to
+  fill the rest — so the vertical space in the two-column layout isn't wasted.
+
 ## 0.1.0-beta.17 — 2026-12-29
 
 * **`--limit-outbound` budget ceiling raised from 54 to 56** to match the real jitter band. The

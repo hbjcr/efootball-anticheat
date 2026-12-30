@@ -49,7 +49,9 @@ class Dashboard:
     def __init__(self, version="", flags="", trace_rows=14, clock_rows=6):
         self.version, self.flags = version, flags
         self.trace = collections.deque(maxlen=trace_rows)      # (seq, decision)
-        self.alerts = collections.deque(maxlen=6)              # recent warnings / match events
+        self.alerts = collections.deque(maxlen=8)              # (text, context) recent warnings/events
+        self.ctx_window = None                                 # latest rx second + seq, to stamp alerts
+        self.ctx_seq = None
         self.buffer_next = None
         self.buffer_rows = []                                  # [(seq, second, slot, status, waited_ms)]
         self.buffer_note = ""                                  # gap / deadline note under the array
@@ -78,8 +80,14 @@ class Dashboard:
             self.buffer_stats = stats
 
     def alert(self, text):
+        # Stamp with the live inbound position so the alert can be placed in time.
         with self._lock:
-            self.alerts.append(text)
+            ctx = ""
+            if self.ctx_window is not None:
+                ctx = f"sec {self.ctx_window}"
+                if self.ctx_seq is not None:
+                    ctx += f" · seq {self.ctx_seq}"
+            self.alerts.append((text, ctx))
 
     @staticmethod
     def _rec(clocks, window, fate, count, seq):
@@ -104,6 +112,9 @@ class Dashboard:
     def record(self, window, fate, count=None, seq=None):   # inbound (rx) packet fate
         with self._lock:
             self._rec(self.rx_clocks, window, fate, count, seq)
+            self.ctx_window = window                          # context for stamping alerts
+            if seq is not None:
+                self.ctx_seq = seq
 
     def record_tx(self, window, fate, count=None, seq=None): # outbound (tx) packet fate
         with self._lock:
@@ -199,7 +210,13 @@ class Dashboard:
             rx_panel = self._clock_panel(self.rx_clocks, "rx", RX_LEGEND, "rx clock windows (~54/s)")
             tx_panel = self._clock_panel(self.tx_clocks, "tx", TX_LEGEND, "tx clock windows (~54/s)")
 
-            alerts = Group(*[Text(a, style="bold yellow") for a in self.alerts]) if self.alerts \
+            def _alert_line(entry):
+                text, ctx = entry if isinstance(entry, tuple) else (entry, "")
+                line = Text(text, style="bold yellow")
+                if ctx:
+                    line.append(f"   [{ctx}]", style="grey58")
+                return line
+            alerts = Group(*[_alert_line(a) for a in self.alerts]) if self.alerts \
                 else Text("(none)", style="grey37")
 
             stamp = __import__("time").strftime("%H:%M:%S")

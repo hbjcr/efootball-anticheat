@@ -146,19 +146,23 @@ def run(args, classifier):
     # Buffer-pane bookkeeping (dashboard only): where each inbound seq arrived, and the delivered tail.
     arr_coord = {}          # unwrapped seq -> (second, slot) it arrived in
     arr_state = {"win": None, "slot": 0}
-    delivered_tail = deque(maxlen=5)   # recently delivered unwrapped seqs, in order
+    BUFFER_ROWS = 14                   # fill the pane to roughly match the packets pane
+    delivered_tail = deque(maxlen=BUFFER_ROWS)  # recently delivered unwrapped seqs, in order
 
     def _buffer_view(buf, deadline_ms, now):
-        # Build the buffer pane: recently-delivered tail + the held array, each with its
-        # arrival second/slot, plus a gap/deadline note. Shows what we're ordering, live.
+        # Build the buffer pane: recently-delivered tail + the held array, each with its arrival
+        # second/slot, plus a gap/deadline note. Held is shown first (it's the actionable part);
+        # the rest of the pane is filled with delivered history so the space isn't wasted.
         rows = []
         nxt = buf.next
+        held = sorted(buf.held)
+        held_rows = held[:BUFFER_ROWS]
+        n_deliv = max(0, BUFFER_ROWS - len(held_rows))
         if nxt is not None:
-            for s in list(delivered_tail):
+            for s in list(delivered_tail)[-n_deliv:]:
                 sec, slot = arr_coord.get(s, (None, None))
                 rows.append((s, sec, slot, "sent" if s in arr_coord else "fill", None))
-        held = sorted(buf.held)
-        for s in held[:14]:
+        for s in held_rows:
             sec, slot = arr_coord.get(s, (None, None))
             item, t = buf.held[s]
             rows.append((s, sec, slot, "held", (now - t) * 1000.0))
