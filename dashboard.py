@@ -8,8 +8,9 @@ Live regions that redraw in place (no scrolling):
   - rx clock windows: the last few one-second windows as 54 cells, each an inbound packet's fate
                     (delivered / re-sequenced / held / filled / dropped), with the per-second rx rate
   - tx clock windows: the same, for the outbound stream to the opponent — each cell a sent packet
-                    (delivered / suppressed), with the per-second tx rate. A stalled client (its
-                    inbound starved a beat earlier) shows here as suppressed/▯ outbound slots
+                    (delivered / suppressed), with the per-second tx rate. S = a packet the
+                    --limit-outbound limiter trimmed; an absent slot (jitter, or the client didn't
+                    produce one) is a plain '·'. A real outbound collapse shows as the tx count red.
 
 Rendering runs on a background thread; the packet loop only does cheap state updates, so the
 hot path stays off the renderer. State updates are lock-guarded and never raise into the loop.
