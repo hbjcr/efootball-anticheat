@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-beta.13 — 2026-12-29
+
+* **Non-game UDP is no longer traced.** The capture filter is `udp` (broad, so match detection can
+  watch for the handshake and relay IPs), which means all unrelated UDP on the machine was being
+  labelled "not in a match / non-game" and flooding the scrolling trace. Those packets are now passed
+  through silently — they never reach the packets pane or the fallback trace. (The rich dashboard panes
+  already excluded them as of beta.12; this also clears the scrolling fallback and any debug trace.)
+
 ## 0.1.0-beta.12 — 2026-12-29
 
 * **Buffer pane rebuilt into a full multi-row array**, per the wireframe. It now shows the reorder

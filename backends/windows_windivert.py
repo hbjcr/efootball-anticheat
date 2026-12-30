@@ -372,7 +372,9 @@ def run(args, classifier):
                             _emit(sq, len(payload), f"limiter @{budget}/s", "DROPPED (limiter)")
                         continue
                     if decision.mode is None:
-                        _emit(sq, len(payload), "not in a match / non-game", "sent unchanged")
+                        # Non-game UDP (the capture filter is broad so match detection can watch for
+                        # the handshake). It's just passed through untouched and never traced — it would
+                        # otherwise flood the view with packets that have nothing to do with the game.
                         divert.send(packet)
                         continue
                     if inbound:          # chk counts inbound game packets inspected, not outbound
