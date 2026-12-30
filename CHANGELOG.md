@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0-beta.17 — 2026-12-29
+
+* **`--limit-outbound` budget ceiling raised from 54 to 56** to match the real jitter band. The
+  budget still tracks the previous second's clean inbound rate (dynamic — it drops when the cheat
+  manipulates inbound), but it's now allowed up to 56 instead of clamped to 54, so a legit 55/56-packet
+  second no longer has one of your own outbound packets trimmed. Implemented with a new
+  `RATE_CEILING = 56` in `engine.py`, applied to both the clean-count cap in `PacketRate.tick` (so a
+  legit 55-clean second is recorded as 55, feeding the next second's budget) and `outbound_budget()`.
+
 ## 0.1.0-beta.16 — 2026-12-29
 
 * **Clock windows now show the first–last sequence number each second covered** (`seq 34580–34632`),

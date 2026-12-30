@@ -222,7 +222,11 @@ class Decision:
         return "%s %s seq=%d seq_delta=%+d timing_delta=%+.1fms elapsed=%.1fms expected=%.1fms" % (
             self.mode, kinds, r.sequence, r.sequence_delta, r.jump_ms, r.elapsed_ms, r.expected_ms)
 
-GAME_RATE = 54  # game packets each side sends per second
+GAME_RATE = 54  # nominal game packets each side sends per second
+# Top of the normal per-second jitter band. The real rate wanders ~53–55/s (a packet near the
+# one-second boundary lands in the next bucket), so clean counts and the outbound budget are allowed
+# up to this ceiling — not clamped to 54 — so legit 55/56-packet seconds aren't treated as excess.
+RATE_CEILING = GAME_RATE + 2  # 56
 
 class PacketRate:
     """Game packets received per second, and how many were clean (no anomaly of any type)."""
@@ -236,10 +240,11 @@ class PacketRate:
     def tick(self, now):
         """Close every second that has ended. Call it for any packet, so a stalled match reads 0."""
         while self.start is not None and now - self.start >= 1.0:
-            # Clean can never exceed the expected game rate — a second with more "clean" packets
-            # than 54 is a measurement artifact (e.g. a burst), so cap it. Received is left
-            # uncapped on purpose: it legitimately exceeds 54 when duplicates arrive.
-            clean = min(self.bucket[1], GAME_RATE)
+            # Clean is capped at the top of the jitter band (56), not a hard 54 — a legit second
+            # often carries 55; only counts beyond the band are a measurement artifact (e.g. a
+            # burst). Received is left uncapped on purpose: it legitimately exceeds this when
+            # duplicates arrive.
+            clean = min(self.bucket[1], RATE_CEILING)
             self.current = (self.bucket[0], clean)
             self.has_completed = True
             self.window_index += 1
@@ -280,10 +285,12 @@ class Engine:
         return sum(count for (flow, second), count in self.outbound_counts.items() if second == bucket)
 
     def outbound_budget(self) -> int:
-        """Return the clean inbound budget for the current outbound window."""
+        """Outbound budget = last second's clean inbound rate, allowed up to the jitter ceiling (56)
+        so legit 55/56-packet seconds aren't trimmed; it still tracks downward when inbound is
+        manipulated (clean drops)."""
         if not self.rate.has_completed:
-            return GAME_RATE
-        return min(self.rate.current[1], GAME_RATE)
+            return RATE_CEILING
+        return min(self.rate.current[1], RATE_CEILING)
 
     def process(self, payload: bytes, inbound: bool, flow, now: float) -> Decision:
         self.rate.tick(now)

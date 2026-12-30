@@ -173,15 +173,15 @@ class WindowsBackendTests(unittest.TestCase):
 
     def test_tx_reports_packets_actually_sent_not_attempted(self):
         # Activate p2p (100 inbound), then send 60 outbound in the same second.
-        # Before any second completes the budget is 54, so packets 55-60 are
-        # rate-limited and dropped; tx must report 54 sent, not 60 attempted.
+        # Before any second completes the budget is the jitter ceiling (56), so packets
+        # 57-60 are rate-limited and dropped; tx must report 56 sent, not 60 attempted.
         pkts = [packet(1.0 + i * 0.001, p2p(i)) for i in range(100)]
         pkts += [packet(1.1 + j * 0.001, p2p(9000 + j), inbound=False) for j in range(60)]
         pkts += [packet(2.5, p2p(100))]  # advances the window so window 0's tx is reported
         with self.assertLogs(level="INFO") as logs:
             run(pkts, limit_outbound=True)
         status = [line for line in logs.output if " | rx " in line]
-        self.assertTrue(any("tx 54/54" in line for line in status), status)
+        self.assertTrue(any("tx 56/54" in line for line in status), status)
         self.assertFalse(any("tx 60/54" in line for line in status), status)
 
     def test_totals_are_logged_on_exit(self):
