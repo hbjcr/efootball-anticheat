@@ -53,9 +53,11 @@ class Dashboard:
         self.ctx_window = None                                 # latest rx second + seq, to stamp alerts
         self.ctx_seq = None
         self.buffer_next = None
-        self.buffer_rows = []                                  # [(seq, second, slot, status, waited_ms)]
+        self.buffer_rows = []                                  # [(seq, second, slot, status, took_ms)]
         self.buffer_note = ""                                  # gap / deadline note under the array
         self.buffer_stats = ""
+        self.buffer_held = 0                                   # packets currently waiting in the buffer
+        self.buffer_cap = 0                                    # buffer capacity (max held)
         # Two independent per-second tracks: inbound (rx) packet fates and outbound (tx) packet fates.
         self.rx_clocks = collections.deque(maxlen=clock_rows)   # [[window, [fate,...], count]]
         self.tx_clocks = collections.deque(maxlen=clock_rows)
@@ -70,14 +72,16 @@ class Dashboard:
         with self._lock:
             self.trace.append((seq, decision))
 
-    def set_buffer(self, next_seq, rows, note="", stats=""):
-        # rows: [(seq, second, slot, status, waited_ms)], newest/held last. status in
-        # {"sent","held","fill","drop"}. note: a gap/deadline line shown under the array.
+    def set_buffer(self, next_seq, rows, note="", stats="", held=0, cap=0):
+        # rows: [(seq, second, slot, status, took_ms)], newest/held last. note: a gap/deadline line
+        # shown under the array. held/cap: how many packets are waiting now, and the capacity.
         with self._lock:
             self.buffer_next = next_seq
             self.buffer_rows = list(rows)
             self.buffer_note = note
             self.buffer_stats = stats
+            self.buffer_held = held
+            self.buffer_cap = cap
 
     def alert(self, text):
         # Stamp with the live inbound position so the alert can be placed in time.
@@ -204,6 +208,10 @@ class Dashboard:
                 bt.add_row("-", "-", "-", Text("(empty — in order)", style="grey37"), "-")
             nxt = "-" if self.buffer_next is None else str(self.buffer_next)
             buf_head = Text("next → ", style="bold").append(nxt, style="bold green")
+            size = f"{self.buffer_held}/{self.buffer_cap}" if self.buffer_cap else str(self.buffer_held)
+            buf_head.append("      holding ", style="grey58").append(
+                size, style=("bold yellow" if self.buffer_held else "grey58")).append(
+                " packets", style="grey58")
             buf_body = [buf_head, bt]
             if self.buffer_note:
                 buf_body.append(Text(self.buffer_note, style="bold red"))

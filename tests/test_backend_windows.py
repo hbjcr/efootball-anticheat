@@ -141,7 +141,7 @@ class WindowsBackendTests(unittest.TestCase):
         class SpyDash:
             def __init__(self, *a, **k): pass
             def __setattr__(self, k, v): object.__setattr__(self, k, v)
-            def set_buffer(self, next_seq, rows, note="", stats=""): buffers.append(list(rows))
+            def set_buffer(self, next_seq, rows, note="", stats="", held=0, cap=0): buffers.append(list(rows))
             def __getattr__(self, name): return lambda *a, **k: None
         # activate; deliver 100-102; hold 104,105 (103 missing); then 103 fills the gap in time
         pkts = self.activated([100, 101, 102, 104, 105, 103])

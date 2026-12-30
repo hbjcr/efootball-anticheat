@@ -470,7 +470,8 @@ def run(args, classifier):
                             nxt, rows, note = _buffer_view(buf, deadline * 1000.0, now)
                             dash.set_buffer(nxt, rows, note,
                                             f"repaired {buf.repaired} · lost {buf.lost} · "
-                                            f"dup {buf.dup} · filled {buf.filled}")
+                                            f"dup {buf.dup} · filled {buf.filled}",
+                                            held=len(buf.held), cap=buf.max_held)
                         # Per-event detail (debug): log every flagged packet — so HOLD/SLIP/BURST,
                         # delivered in order, show up too, not just out-of-order reorders. Clean
                         # in-order packets stay silent to avoid a 54/s flood.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-beta.21 — 2026-12-30
+
+* **Buffer header now shows how many packets are waiting** — `next → N    holding M/64 packets`
+  (yellow when any are held, grey at zero). M is the live count of packets the reorder buffer is
+  holding, 64 the capacity, so you can see the backlog even when it exceeds the 14 rows the pane draws.
+
 ## 0.1.0-beta.20 — 2026-12-30
 
 * **Buffer status now shows the action taken on each packet.** Previously everything delivered read
