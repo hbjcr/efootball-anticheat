@@ -173,6 +173,8 @@ class Dashboard:
             if self.buffer_stats:
                 buf_body.append(Text(self.buffer_stats, style="grey37"))
 
+            pkt_panel = Panel(tt, title="packets", title_align="left")
+            buf_panel = Panel(Group(*buf_body), title="buffer", title_align="left")
             rx_panel = self._clock_panel(self.rx_clocks, "rx", RX_LEGEND, "rx clock windows (54/s)")
             tx_panel = self._clock_panel(self.tx_clocks, "tx", TX_LEGEND, "tx clock windows (54/s)")
 
@@ -185,13 +187,20 @@ class Dashboard:
             header.append(self.flags, style="grey58")
             return Group(
                 header,
-                Panel(tt, title="packets", title_align="left", height=min(len(self.trace) + 4, 18)),
-                Panel(Group(*buf_body), title="buffer", title_align="left"),
-                rx_panel,
-                tx_panel,
+                self._two_up(pkt_panel, buf_panel),     # packets | buffer, side by side
+                self._two_up(rx_panel, tx_panel),       # rx | tx clock windows, side by side
                 Panel(alerts, title="alerts", title_align="left"),
                 Text(self.totals, style="grey58"),
             )
+
+    @staticmethod
+    def _two_up(left, right):
+        """Place two renderables side by side, each taking half the width."""
+        grid = Table.grid(expand=True, padding=(0, 1))
+        grid.add_column(ratio=1)
+        grid.add_column(ratio=1)
+        grid.add_row(left, right)
+        return grid
 
     def render_str(self, width=100):
         """Render once to a plain string (for tests / non-terminal use)."""

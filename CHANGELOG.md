@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-beta.14 — 2026-12-29
+
+* **Two-column dashboard layout.** Packets and buffer now sit side by side, and the rx and tx clock
+  windows sit side by side below them, instead of stacked in one column — so the full terminal width
+  is used instead of leaving the right half blank. Alerts and totals stay full width. Needs a wide
+  terminal (~140+ columns) for the two 54-cell clock panes to sit side by side without wrapping.
+
 ## 0.1.0-beta.13 — 2026-12-29
 
 * **Non-game UDP is no longer traced.** The capture filter is `udp` (broad, so match detection can
