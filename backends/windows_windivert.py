@@ -3,7 +3,7 @@ import copy
 import ctypes
 import logging
 import time
-from collections import Counter
+from collections import Counter, deque
 from engine import GAME_RATE, Engine, JitterMonitor, ReorderBuffer, SmoothBuffer
 
 DEFAULT_FILTER = "udp"
@@ -120,11 +120,21 @@ def run(args, classifier):
             return "clean"
         return "reorder" if "REORDER" in t else "hold"
 
-    def _emit(sq, size, mid, right):
-        # One packet's trace row → the dashboard, or the scrolling fallback. No-op otherwise.
+    def _decision(decision):
+        # Short verb for the packets pane: "Clean" or the anomaly type (REORDER / HOLD / …).
+        r = decision.result
+        if r is None or not r.types:
+            return "Clean"
+        return _block_label(getattr(r, "anomaly_type", None))
+
+    def _packet(seq, decision_label):
+        # One inbound game packet → the packets pane (seq | decision).
         if dash:
-            dash.add_trace(sq if sq is not None else "-", mid, right)
-        elif trace:
+            dash.add_trace(seq if seq is not None else "-", decision_label)
+
+    def _emit(sq, size, mid, right):
+        # Scrolling three-pane fallback when there's no live dashboard (rich absent).
+        if trace:
             _tr(f"seq={sq} {size}B" if sq is not None else f"{size}B", mid, right)
 
     def _seqlist(pkts):
@@ -133,6 +143,31 @@ def run(args, classifier):
     buffers = {}            # inbound flow -> ReorderBuffer, when --repair is on
     smoothers = {}          # inbound flow -> SmoothBuffer, when --smooth is on
     jitter = {}             # inbound flow -> JitterMonitor (detection only, every mode)
+    # Buffer-pane bookkeeping (dashboard only): where each inbound seq arrived, and the delivered tail.
+    arr_coord = {}          # unwrapped seq -> (second, slot) it arrived in
+    arr_state = {"win": None, "slot": 0}
+    delivered_tail = deque(maxlen=5)   # recently delivered unwrapped seqs, in order
+
+    def _buffer_view(buf, deadline_ms, now):
+        # Build the buffer pane: recently-delivered tail + the held array, each with its
+        # arrival second/slot, plus a gap/deadline note. Shows what we're ordering, live.
+        rows = []
+        nxt = buf.next
+        if nxt is not None:
+            for s in list(delivered_tail):
+                sec, slot = arr_coord.get(s, (None, None))
+                rows.append((s, sec, slot, "sent" if s in arr_coord else "fill", None))
+        held = sorted(buf.held)
+        for s in held[:14]:
+            sec, slot = arr_coord.get(s, (None, None))
+            item, t = buf.held[s]
+            rows.append((s, sec, slot, "held", (now - t) * 1000.0))
+        note = ""
+        if held and nxt is not None and held[0] > nxt:
+            missing = held[0] - nxt
+            note = (f"gap: {nxt}–{held[0] - 1} missing ({missing}) · "
+                    f"deadline {deadline_ms:.0f}ms — held packets deliver or skip at the deadline")
+        return nxt, rows, note
 
     def _deliver(flow, pkts, now):
         # Final hop to the game. With --smooth, pace the packets out on an even cadence;
@@ -376,13 +411,30 @@ def run(args, classifier):
                                 deadline_s=deadline, copy=_hold_copy,
                                 fill=_fill_packet if fill_gaps else None)
                             logging.debug("repair: buffer created for inbound flow, re-sequencing on")
-                        ready = buf.offer(decision.result.sequence, packet, now)
+                        useq = decision.result.sequence
+                        if dash:                       # record where this seq arrived: second + slot
+                            if win != arr_state["win"]:
+                                arr_state["win"], arr_state["slot"] = win, 0
+                            arr_state["slot"] += 1
+                            arr_coord[useq] = (win, arr_state["slot"])
+                            if len(arr_coord) > 400:
+                                for s in sorted(arr_coord)[:-300]:
+                                    del arr_coord[s]
+                        prev_next = buf.next
+                        ready = buf.offer(useq, packet, now)
                         _deliver(flow, ready, now)
                         if dash:
-                            held = sorted((s, (now - t) * 1000.0) for s, (it, t) in buf.held.items())
-                            dash.set_buffer(buf.next, held[:12],
-                                            f"repaired {buf.repaired} · lost {buf.lost} · dup {buf.dup}")
+                            if prev_next is not None and buf.next > prev_next:
+                                for s in range(max(prev_next, buf.next - 5), buf.next):
+                                    delivered_tail.append(s)
+                            elif prev_next is None and buf.next is not None:
+                                delivered_tail.append(buf.next - 1)
+                            nxt, rows, note = _buffer_view(buf, deadline * 1000.0, now)
+                            dash.set_buffer(nxt, rows, note,
+                                            f"repaired {buf.repaired} · lost {buf.lost} · "
+                                            f"dup {buf.dup} · filled {buf.filled}")
                             dash.record(win, "reorder" if not ready else _fate(decision))
+                            _packet(useq, _decision(decision))
                         # Per-event detail (debug): log every flagged packet — so HOLD/SLIP/BURST,
                         # delivered in order, show up too, not just out-of-order reorders. Clean
                         # in-order packets stay silent to avoid a 54/s flood.
@@ -400,13 +452,16 @@ def run(args, classifier):
                                 right = ("re-sequenced seq " if len(ready) > 1 else "delivered seq ") + _seqlist(ready)
                             _emit(sq, len(payload), mid, right)
                         continue
+                    pseq = decision.result.sequence if (inbound and decision.result) else sq
                     if not decision.flagged:
-                        if dash: dash.record(win, "clean") if inbound else dash.record_tx(win, "clean")
+                        if dash:
+                            if inbound: dash.record(win, "clean"); _packet(pseq, "Clean")
+                            else: dash.record_tx(win, "clean")
                         _emit(sq, len(payload), "clean", "sent unchanged")
                         divert.send(packet)
                     elif args.monitor_only:
                         allowed += 1
-                        if dash: dash.record(win, _fate(decision))
+                        if dash: dash.record(win, _fate(decision)); _packet(pseq, _decision(decision))
                         if not trace and not dash:
                             logging.debug(
                                 "Detected inbound anomaly (monitor-only, allowed through): %s",
@@ -417,13 +472,13 @@ def run(args, classifier):
                     elif decision.drop:
                         blocked += 1
                         label = _block_label(getattr(decision.result, "anomaly_type", None))
-                        if dash: dash.record(win, "drop")
+                        if dash: dash.record(win, "drop"); _packet(pseq, _decision(decision))
                         if not trace and not dash:
                             logging.debug("Blocked inbound %s anomaly: %s", label, decision.describe())
                         _emit(sq, len(payload), _diag(decision), f"DROPPED (blocked {label})")
                     else:
                         allowed += 1
-                        if dash: dash.record(win, _fate(decision))
+                        if dash: dash.record(win, _fate(decision)); _packet(pseq, _decision(decision))
                         if not trace and not dash:
                             logging.debug("Allowed through (drop-limit reached — not dropping too many in a row): %s", decision.describe())
                         _emit(sq, len(payload), _diag(decision), "sent (drop-limit reached)")

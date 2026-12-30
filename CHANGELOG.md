@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.0-beta.12 — 2026-12-29
+
+* **Buffer pane rebuilt into a full multi-row array**, per the wireframe. It now shows the reorder
+  buffer's live contents — `next →` pointer, the recently-delivered tail and every currently-held
+  packet — each as `seq | second | pkt(slot) | status` (`✓` sent, `⏳ Nms` held, `F` fill, `✗` drop),
+  with a **gap/deadline note** underneath (e.g. `gap: 31207–31233 missing (27) · deadline 50ms`).
+  This replaces the single-line `next + short held list` and makes the reconstruction — and where it
+  breaks — visible. Backend tracks each inbound seq's arrival second+slot and the delivered tail.
+* **Packets pane simplified to `seq | decision`** (Clean / REORDER / HOLD / …), the raw arrival
+  stream. Non-game/outbound/timer lines no longer clutter it; it's inbound game packets only.
+* **Header now carries a live clock** (and keeps version + flags), so screen recordings are
+  self-timestamping.
+* No change to the reorder *behaviour* — the 50ms deadline vs. the cheat's ~29-ahead interleave is a
+  known suspect, left for a data-driven tuning decision now that the buffer is observable.
+
 ## 0.1.0-beta.11 — 2026-12-29
 
 * **Split the clock windows into two panes, one per direction.**

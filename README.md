@@ -48,8 +48,8 @@ A sequence more than 256 behind the newest, or 10 consecutive steps counting up 
 **Kick-off / half-time (fast re-arm):** inspection used to drop at any 3 s silence and re-warm over 100 packets, so the start of a match and the second-half kickoff — where cheaters manipulate hardest — passed through a ~2 s blind window. A flow that was a confirmed match and resumes within 120 s with its game sequence *continuing* now re-arms after 10 packets instead of 100, so the second half is inspected from the first packet. A genuinely new match resets its sequence and still warms up normally (that's the gate that keeps the long window safe). Applies to both p2p and client-server.
 
 **Live dashboard (`--dashboard`, needs `rich`):** a redrawing full-screen view of what the tool is doing, in four regions:
-- **packets** — recent packets as `seq | action (elapsed) | sent to game`;
-- **reorder buffer** — the next expected sequence and the sorted held queue (`seq → waited ms`), so you watch reorders slot into place and HOLD/SLIP holds and fills come and go, live;
+- **packets** — the raw inbound arrival stream as `seq | decision` (Clean / REORDER / HOLD / …);
+- **buffer** — the reorder buffer's live array: the `next →` expected sequence, the recently-delivered tail, and every currently-held packet, each as `seq | second | pkt(slot) | status` (`✓` sent, `⏳ Nms` held, `F` fill, `✗` drop), with a gap/deadline note underneath so you can see the reconstruction and where it breaks;
 - **rx clock windows** — the last few one-second windows as 54 cells, each an inbound packet's fate (`✓` delivered, `R` re-sequenced, `H` held/late, `F` filled, `✗` dropped, `·` not yet), with the per-second `rx` rate (red when it collapses);
 - **tx clock windows** — the same for the outbound stream to the opponent: each cell a sent packet (`✓` delivered, `S` suppressed — a slot the limiter trimmed or the stalled client never produced), with the per-second `tx` rate. When the cheat starves your inbound, the rx row collapses and this tx row collapses a beat later;
 - **alerts** (spike / cheat-signature / anomaly notices) and a totals footer.

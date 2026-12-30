@@ -1,9 +1,10 @@
 """Live terminal dashboard for the eFootball anti-cheat (rich-based).
 
-Three live regions that redraw in place (no scrolling):
-  - Packet trace  : the most recent packets as  seq | action (elapsed) | sent-to-game
-  - Reorder buffer: the next expected sequence + the sorted held queue (seq -> waited ms),
-                    so reorders slotting into place, HOLD/SLIP holds and synthesised fills are visible live
+Live regions that redraw in place (no scrolling):
+  - Packets       : the raw arrival stream as  seq | decision  (Clean / REORDER / HOLD / …)
+  - Buffer        : the reorder buffer's live array — next expected seq, then each entry we have
+                    (recently sent + currently held) as  seq | second | pkt(slot) | status,
+                    with a gap/deadline note, so the reconstruction (and its mistakes) are visible
   - rx clock windows: the last few one-second windows as 54 cells, each an inbound packet's fate
                     (delivered / re-sequenced / held / filled / dropped), with the per-second rx rate
   - tx clock windows: the same, for the outbound stream to the opponent — each cell a sent packet
@@ -43,10 +44,11 @@ TX_LEGEND = "  ✓ delivered   S suppressed   · not yet"
 class Dashboard:
     def __init__(self, version="", flags="", trace_rows=14, clock_rows=6):
         self.version, self.flags = version, flags
-        self.trace = collections.deque(maxlen=trace_rows)      # (seq, action, sent)
+        self.trace = collections.deque(maxlen=trace_rows)      # (seq, decision)
         self.alerts = collections.deque(maxlen=6)              # recent warnings / match events
         self.buffer_next = None
-        self.buffer_held = []                                  # [(seq, waited_ms)]
+        self.buffer_rows = []                                  # [(seq, second, slot, status, waited_ms)]
+        self.buffer_note = ""                                  # gap / deadline note under the array
         self.buffer_stats = ""
         # Two independent per-second tracks: inbound (rx) packet fates and outbound (tx) packet fates.
         self.rx_clocks = collections.deque(maxlen=clock_rows)   # [[window, [fate,...], count]]
@@ -58,13 +60,18 @@ class Dashboard:
         self._stop = threading.Event()
 
     # ---- cheap, lock-guarded state updates (called from the packet loop) ----
-    def add_trace(self, seq, action, sent):
+    def add_trace(self, seq, decision):
         with self._lock:
-            self.trace.append((seq, action, sent))
+            self.trace.append((seq, decision))
 
-    def set_buffer(self, next_seq, held, stats=""):
+    def set_buffer(self, next_seq, rows, note="", stats=""):
+        # rows: [(seq, second, slot, status, waited_ms)], newest/held last. status in
+        # {"sent","held","fill","drop"}. note: a gap/deadline line shown under the array.
         with self._lock:
-            self.buffer_next, self.buffer_held, self.buffer_stats = next_seq, list(held), stats
+            self.buffer_next = next_seq
+            self.buffer_rows = list(rows)
+            self.buffer_note = note
+            self.buffer_stats = stats
 
     def alert(self, text):
         with self._lock:
@@ -124,27 +131,47 @@ class Dashboard:
             else Text("(waiting for a match)", style="grey37")
         return Panel(Group(rows, Text(legend, style="grey37")), title=title, title_align="left")
 
+    # status key for a buffer row -> (style, note)
+    _BUF = {
+        "sent": ("✓", "green"),
+        "held": ("⏳", "cyan"),
+        "fill": ("F", "magenta"),
+        "drop": ("✗", "red"),
+    }
+
     def render(self):
         with self._lock:
-            tt = Table(expand=True, show_edge=False, pad_edge=False, box=None)
+            # packets: raw arrival stream, seq + the engine's decision
+            tt = Table(expand=False, show_edge=False, pad_edge=False, box=None, padding=(0, 2))
             tt.add_column("seq", justify="right", no_wrap=True)
-            tt.add_column("diagnosis", no_wrap=True)
-            tt.add_column("→ sent to game")
-            for seq, action, sent in self.trace:
-                style = "red" if "DROP" in sent else ("yellow" if action not in ("clean", "") else "white")
-                tt.add_row(str(seq), Text(action, style=style), sent)
+            tt.add_column("decision", no_wrap=True)
+            for seq, decision in self.trace:
+                style = "white" if decision.lower().startswith("clean") else "yellow"
+                tt.add_row(str(seq), Text(decision, style=style))
 
-            bt = Table.grid(padding=(0, 2))
-            bt.add_column(justify="right"); bt.add_column()
-            nxt = "-" if self.buffer_next is None else str(self.buffer_next)
-            bt.add_row(Text("next", style="bold"), Text(nxt, style="bold green"))
-            if self.buffer_held:
-                for seq, waited in self.buffer_held:
-                    bt.add_row(str(seq), Text(f"held {waited:.0f}ms", style="cyan"))
+            # reorder buffer: the live array we are ordering, with each entry's second + slot
+            bt = Table(expand=False, show_edge=False, pad_edge=False, box=None, padding=(0, 2))
+            bt.add_column("seq", justify="right", no_wrap=True)
+            bt.add_column("second", justify="right", no_wrap=True)
+            bt.add_column("pkt", justify="right", no_wrap=True)
+            bt.add_column("status", no_wrap=True)
+            if self.buffer_rows:
+                for seq, second, slot, status, waited in self.buffer_rows:
+                    sym, style = self._BUF.get(status, ("·", "grey37"))
+                    tag = sym if status != "held" else f"{sym} {waited:.0f}ms"
+                    bt.add_row(str(seq),
+                               "-" if second is None else str(second),
+                               "-" if slot is None else str(slot),
+                               Text(tag, style=style))
             else:
-                bt.add_row("", Text("(queue empty — in order)", style="grey37"))
+                bt.add_row("-", "-", "-", Text("(empty — in order)", style="grey37"))
+            nxt = "-" if self.buffer_next is None else str(self.buffer_next)
+            buf_head = Text("next → ", style="bold").append(nxt, style="bold green")
+            buf_body = [buf_head, bt]
+            if self.buffer_note:
+                buf_body.append(Text(self.buffer_note, style="bold red"))
             if self.buffer_stats:
-                bt.add_row(Text("", style=""), Text(self.buffer_stats, style="grey37"))
+                buf_body.append(Text(self.buffer_stats, style="grey37"))
 
             rx_panel = self._clock_panel(self.rx_clocks, "rx", RX_LEGEND, "rx clock windows (54/s)")
             tx_panel = self._clock_panel(self.tx_clocks, "tx", TX_LEGEND, "tx clock windows (54/s)")
@@ -152,11 +179,14 @@ class Dashboard:
             alerts = Group(*[Text(a, style="bold yellow") for a in self.alerts]) if self.alerts \
                 else Text("(none)", style="grey37")
 
-            header = Text(f"eFootball anti-cheat {self.version}   {self.flags}", style="bold white")
+            stamp = __import__("time").strftime("%H:%M:%S")
+            header = Text(f"{stamp}  ", style="grey58")
+            header.append(f"eFootball anti-cheat {self.version}  ", style="bold white")
+            header.append(self.flags, style="grey58")
             return Group(
                 header,
                 Panel(tt, title="packets", title_align="left", height=min(len(self.trace) + 4, 18)),
-                Panel(bt, title="reorder buffer", title_align="left"),
+                Panel(Group(*buf_body), title="buffer", title_align="left"),
                 rx_panel,
                 tx_panel,
                 Panel(alerts, title="alerts", title_align="left"),

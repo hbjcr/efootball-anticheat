@@ -5,18 +5,19 @@ from dashboard import Dashboard, GAME_RATE
 class DashboardTests(unittest.TestCase):
     def test_render_shows_all_regions_and_content(self):
         d = Dashboard(version="v9", flags="· repair")
-        d.add_trace(101, "HOLD (300ms)", "delivered seq 101")
-        d.set_buffer(105, [(106, 18.0), (108, 36.0)], "repaired 2 · lost 0 · dup 0")
+        d.add_trace(101, "REORDER")
+        d.set_buffer(104, [(103, 434, 52, "sent", None), (134, 434, 53, "held", 48.0)],
+                     note="gap: 104–133 missing (30)", stats="repaired 2 · lost 0 · dup 0")
         for _ in range(50):
             d.record(42, "clean")
         d.record(42, "reorder")
         d.set_rate(42, rx=54)
         d.alert("client-server reorder-injection detected")
         d.set_totals("chk 100 · CHEAT SIGNATURE 1")
-        out = d.render_str(width=100)
-        for expected in ("packets", "reorder buffer", "rx clock windows", "tx clock windows", "alerts",
-                         "101", "HOLD (300ms)", "delivered seq 101",
-                         "next", "105", "held 18ms", "reorder-injection", "CHEAT SIGNATURE 1"):
+        out = d.render_str(width=120)
+        for expected in ("packets", "buffer", "rx clock windows", "tx clock windows", "alerts",
+                         "101", "REORDER",
+                         "next", "104", "134", "held", "48ms", "missing", "reorder-injection", "CHEAT SIGNATURE 1"):
             self.assertIn(expected, out)
 
     def test_clock_row_is_54_cells_and_labels_the_rate(self):
@@ -42,16 +43,27 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(len(d.rx_clocks), 1)
         self.assertEqual(len(d.tx_clocks), 1)
 
-    def test_buffer_empty_queue_renders(self):
+    def test_buffer_empty_renders(self):
         d = Dashboard()
-        d.set_buffer(None, [], "")
+        d.set_buffer(None, [])
         out = d.render_str()
-        self.assertIn("queue empty", out)
+        self.assertIn("empty", out)
+
+    def test_buffer_multiple_entries_with_second_and_slot(self):
+        d = Dashboard()
+        rows = [(31205, 434, 52, "sent", None), (31206, 434, 54, "sent", None),
+                (31234, 434, 53, "held", 48.0), (31235, 435, 1, "held", 30.0)]
+        d.set_buffer(31207, rows, note="gap: 31207–31233 missing (27)")
+        out = d.render_str(width=120)
+        self.assertIn("31234", out)
+        self.assertIn("434", out)
+        self.assertIn("missing", out)
+        self.assertGreaterEqual(len(d.buffer_rows), 4)   # multiple entries, not one
 
     def test_trace_is_bounded(self):
         d = Dashboard(trace_rows=5)
         for i in range(20):
-            d.add_trace(i, "clean", "sent")
+            d.add_trace(i, "Clean")
         self.assertEqual(len(d.trace), 5)
 
 
