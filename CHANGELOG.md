@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-beta.25 — 2026-12-31
+
+* **Fixed: `--dashboard` delayed some packets by 10 ms or more on their way to the game.** While the
+  screen was being redrawn, the packet loop could wait up to 5 ms for its turn, several times per packet.
+  It now gets its turn back after 0.1 ms. In a real-time test at 54 packets/s each way, packets over
+  10 ms went from 4-6% to 0%, and the slowest 1% from about 11 ms to 1 ms.
+
 ## 0.1.0-beta.24 — 2026-12-31
 
 * **New `delta` column in the packets pane**: milliseconds between this packet's arrival and the

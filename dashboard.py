@@ -19,6 +19,7 @@ hot path stays off the renderer. State updates are lock-guarded and never raise 
 If rich is not installed the backend keeps the plain scrolling trace instead.
 """
 import collections
+import sys
 import threading
 
 from rich.console import Console, Group
@@ -26,6 +27,11 @@ from rich.live import Live
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
+
+# Python runs one thread at a time. While a redraw runs (~10+ ms of work), an arriving packet has to
+# wait for its turn, by default up to 5 ms each time the packet loop needs one, and it needs several per
+# packet. Asking for the turn back after 0.1 ms keeps redraws from delaying packets.
+SWITCH_INTERVAL = 0.0001
 
 GAME_RATE = 54          # nominal rate; real traffic jitters ~53–55/s around it (not a hard target)
 NORMAL_FLOOR = 50       # at/above this a second is healthy jitter; below starts to look like a dip
@@ -279,6 +285,8 @@ class Dashboard:
     def start(self):
         if not Console().is_terminal:
             return self                       # headless (piped/redirected/tests): keep state only
+        self._old_switch = sys.getswitchinterval()
+        sys.setswitchinterval(SWITCH_INTERVAL)
         self._live = Live(self.render(), refresh_per_second=8, screen=True, transient=False)
         self._live.start()
         self._thread = threading.Thread(target=self._loop, name="dashboard", daemon=True)
@@ -301,3 +309,4 @@ class Dashboard:
                 self._live.stop()
             except Exception:
                 pass
+            sys.setswitchinterval(self._old_switch)
