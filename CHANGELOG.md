@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.0-beta.24 — 2026-12-31
+
+* **New `delta` column in the packets pane**: milliseconds between this packet's arrival and the
+  previous one's, to 2 decimals (~18.52 ms is the normal pace). It uses the driver's arrival time,
+  before any blocking or repair.
+* **The match type is shown again: `P2P` or `C-S`.** It's in the dashboard header (`waiting for a match`
+  between matches) and at the start of the status line (`--` between matches). The dashboard silences
+  the console log, which was the only place the type appeared.
+* **Packets that arrive as a micro-stall now read `Micro-stall` instead of `Clean`** in the packets
+  pane (27.8–250 ms after the previous packet, the same rule as the `sync:` total). Packets already
+  flagged HOLD, SLIP and so on keep that label. Label only: what gets blocked, and the clean count, are
+  unchanged.
+* **`took` in the buffer pane now has 2 decimals and measures the real time.** It compared a packet's
+  arrival time with itself when it was passed straight through, so it always read 0. It now runs from
+  the driver's arrival stamp to just after the packet is sent on. Synthesised fills show `-`.
+
 ## 0.1.0-beta.23 — 2026-12-31
 
 Built on beta.21; the beta.22 changes are not included.

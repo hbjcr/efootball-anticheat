@@ -49,6 +49,15 @@ class MatchSessionTracker:
     def reverse(flow):
         return (flow[1], flow[0], flow[3], flow[2])
 
+    @property
+    def match_type(self):
+        """"P2P" or "C-S" for the match being inspected (the latest, if several), else None."""
+        active = self.p2p_active | self.cs_active
+        if not active:
+            return None
+        flow = max(active, key=lambda f: self.last_game.get(f, 0.0))
+        return "P2P" if flow in self.p2p_active else "C-S"
+
     def _resuming(self, flow, now, seq):
         r = self.resume.get(flow)
         return r is not None and now - r[0] <= RESUME_GRACE and _continues(r[1], seq)

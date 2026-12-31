@@ -27,18 +27,21 @@ class JitterMonitor:
         self._await_catchup = False
 
     def observe(self, now):
+        """Count one inbound game packet; True if it arrived as a micro-stall."""
         self.late += 1
+        stalled = False
         if self.last is not None:
             gap = (now - self.last) * 1000.0
             if self.LOW < gap <= self.HIGH:
                 self.stalls += 1
-                self._await_catchup = True
+                stalled = self._await_catchup = True
             elif self._await_catchup and gap < self.CATCHUP:
                 self.catchups += 1
                 self._await_catchup = False
             else:
                 self._await_catchup = False
         self.last = now
+        return stalled
 
 
 class SmoothBuffer:

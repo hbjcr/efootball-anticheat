@@ -153,6 +153,69 @@ class WindowsBackendTests(unittest.TestCase):
         self.assertEqual(last[100][3], "sent")           # straight passthrough
         self.assertGreater(last[104][4], 0)              # took > 0 (it waited in the buffer)
 
+    def test_packet_delta_is_the_gap_between_arrivals(self):
+        import dashboard
+        for repair in (True, False):                 # both the repair and the block path feed the pane
+            made = []
+            class Keep(dashboard.Dashboard):
+                def __init__(self, *a, **k): super().__init__(*a, **k); made.append(self)
+            pkts = self.activated([100])
+            t = pkts[-1].t
+            pkts += [packet(t + .0185, p2p(101)), packet(t + .0635, p2p(103)), packet(t + .0660, p2p(102))]
+            with mock.patch("dashboard.Dashboard", Keep):
+                run(pkts, repair_reorder=repair, dashboard=True)
+            got = [(seq, round(delta, 2)) for seq, _, delta in list(made[0].trace)[-3:]]
+            self.assertEqual(got, [(101, 18.5), (103, 45.0), (102, 2.5)])   # arrival order
+
+    def test_micro_stall_replaces_clean_in_the_packets_pane(self):
+        import dashboard
+        for repair in (True, False):
+            made = []
+            class Keep(dashboard.Dashboard):
+                def __init__(self, *a, **k): super().__init__(*a, **k); made.append(self)
+            pkts = self.activated([100])
+            t = pkts[-1].t
+            for seq, gap in ((101, .0185), (102, .0462), (103, .0041), (104, .0185), (105, .120)):
+                t += gap; pkts.append(packet(t, p2p(seq)))
+            with mock.patch("dashboard.Dashboard", Keep):
+                dropped = run(pkts, repair_reorder=repair, dashboard=True)
+            got = [(seq, label) for seq, label, _ in list(made[0].trace)[-5:]]
+            self.assertEqual(got[:4], [(101, "Clean"), (102, "Micro-stall"), (103, "Clean"), (104, "Clean")])
+            self.assertEqual(got[4], (105, "HOLD"))              # an existing label is never replaced
+            self.assertNotIn(102, [_seq(p) for p in dropped])    # label only: not blocked
+
+    def test_match_type_is_shown_and_cleared(self):
+        import dashboard
+        for build, label in ((p2p, "P2P"), (cs, "C-S")):
+            made = []
+            class Keep(dashboard.Dashboard):
+                def __init__(self, *a, **k): super().__init__(*a, **k); made.append(self); self.seen = []
+                def set_match_type(self, m): super().set_match_type(m); self.seen.append(m)
+            game = [packet(1 + i / 54, build(i)) for i in range(200)]
+            with mock.patch("dashboard.Dashboard", Keep):
+                run(game, dashboard=True)
+                self.assertIn(label, made[0].render_str(160).splitlines()[0])
+                # 5 s of silence, then unrelated UDP: the match is over
+                run(game + [packet(10, b"zz" + bytes(20))], dashboard=True)
+            self.assertEqual(made[1].seen, [label, None])
+            self.assertIn("waiting for a match", made[1].render_str(160).splitlines()[0])
+            for repair in (True, False):                          # plain status line, no dashboard
+                with self.assertLogs(level="INFO") as logs: run(game, repair_reorder=repair)
+                self.assertTrue(any(f"{label} lim=OFF" in l for l in logs.output), logs.output)
+
+    def test_took_measures_real_time_for_a_passthrough(self):
+        # The driver stamped each packet 0.25 ms before the tool finished sending it.
+        import dashboard
+        made = []
+        class Keep(dashboard.Dashboard):
+            def __init__(self, *a, **k): super().__init__(*a, **k); made.append(self)
+        pkts = self.activated([100, 101])
+        with mock.patch("dashboard.Dashboard", Keep), \
+             mock.patch.object(windows_windivert, "_arrival_clock", lambda: lambda p: p.t - 0.00025):
+            run(pkts, repair_reorder=True, dashboard=True)
+        row = {r[0]: r for r in made[0].buffer_rows}[101]
+        self.assertEqual((row[3], round(row[4], 2)), ("sent", 0.25))
+
     def test_manipulation_spike_is_flagged_on_rate_collapse(self):
         pkts = [packet(1 + i / 54, p2p(i)) for i in range(100)]   # activate p2p
         seq = 100

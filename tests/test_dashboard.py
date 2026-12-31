@@ -17,7 +17,7 @@ class DashboardTests(unittest.TestCase):
         out = d.render_str(width=120)
         for expected in ("packets", "buffer", "rx clock windows", "tx clock windows", "alerts",
                          "101", "REORDER",
-                         "next", "104", "134", "held", "48ms", "missing", "reorder-injection", "CHEAT SIGNATURE 1"):
+                         "next", "104", "134", "held", "48.00ms", "missing", "reorder-injection", "CHEAT SIGNATURE 1"):
             self.assertIn(expected, out)
 
     def test_alerts_are_stamped_with_the_live_inbound_context(self):
@@ -85,8 +85,8 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("took", out)                 # the new processing-time column header
         self.assertIn("re-seq", out)               # a corrected packet is marked, not shown as sent
         self.assertIn("held-late", out)
-        self.assertIn("47ms", out)                 # its in-tool processing time
-        self.assertIn("22ms", out)
+        self.assertIn("47.00ms", out)                 # its in-tool processing time
+        self.assertIn("22.00ms", out)
 
     def test_buffer_empty_renders(self):
         d = Dashboard()
@@ -113,6 +113,18 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn("199", out)
         pos = [out.index(str(s)) for s in (230, 201, 229, 200)]
         self.assertEqual(pos, sorted(pos))           # arrival order reversed, not sorted by seq
+
+    def test_packet_delta_has_two_decimals(self):
+        d = Dashboard()
+        d.add_trace(500, "Clean")                    # first packet: nothing to compare with
+        d.add_trace(501, "Clean", 18.519)
+        d.add_trace(502, "HOLD", 145.2)
+        lines = d.render_str(width=120).splitlines()
+        row = lambda s: next(l for l in lines if s in l).split()
+        self.assertIn("delta", " ".join(lines))
+        self.assertEqual(row("500")[2], "-")
+        self.assertEqual(row("501")[2], "18.52ms")
+        self.assertEqual(row("502")[2], "145.20ms")
 
     def test_buffer_is_listed_highest_seq_first(self):
         d = Dashboard()

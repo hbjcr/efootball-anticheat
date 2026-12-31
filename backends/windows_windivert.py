@@ -128,9 +128,13 @@ def run(args, classifier):
         return _block_label(getattr(r, "anomaly_type", None))
 
     def _packet(seq, decision_label):
-        # One inbound game packet → the packets pane (seq | decision).
+        # One inbound game packet → the packets pane (seq | delta | decision).
+        # A packet no rule flagged but that arrived late (micro-stall band) says so. Label only: it
+        # is still delivered and still counted as clean.
         if dash:
-            dash.add_trace(seq if seq is not None else "-", decision_label)
+            if stalled and decision_label == "Clean":
+                decision_label = "Micro-stall"
+            dash.add_trace(seq if seq is not None else "-", decision_label, delta_ms)
 
     def _emit(sq, size, mid, right):
         # Scrolling three-pane fallback when there's no live dashboard (rich absent).
@@ -145,6 +149,10 @@ def run(args, classifier):
     jitter = {}             # inbound flow -> JitterMonitor (detection only, every mode)
     # Buffer-pane bookkeeping (dashboard only): where/when each inbound seq arrived, what the buffer
     # did with it, and the delivered tail with per-packet in-tool processing time.
+    last_arrival = {}       # inbound flow -> arrival time of its previous game packet
+    match_type = None       # "P2P" / "C-S" while a match is being inspected
+    stalled = False         # this inbound packet's gap is in the micro-stall band
+    delta_ms = None         # this inbound packet's arrival minus the previous one's
     arr_coord = {}          # unwrapped seq -> (second, slot) it arrived in
     arr_time = {}           # unwrapped seq -> arrival time (to measure time spent in the tool)
     fate_of = {}            # unwrapped seq -> what the buffer did: clean/hold/reorder/fill/held/drop
@@ -152,15 +160,17 @@ def run(args, classifier):
     BUFFER_ROWS = 14                   # fill the pane to roughly match the packets pane
     delivered_tail = deque(maxlen=BUFFER_ROWS)  # recently delivered (seq, took_ms), in order
 
-    def _mark_delivered(s, now):
+    def _mark_delivered(s, sent_at):
         # Called when seq s leaves the buffer. A packet that had been held is now re-sequenced
         # (a correction); one with no arrival record is a synthesised fill. Record how long it
-        # spent in the tool (arrival -> delivery).
+        # spent in the tool: driver arrival stamp -> sent_at, the clock read right after sending.
+        # Both are the same Windows performance counter, so sub-millisecond values are real.
         if arr_coord.get(s) is None:
             fate_of[s] = "fill"
         elif fate_of.get(s) == "held":
             fate_of[s] = "reorder"
-        delivered_tail.append((s, (now - arr_time.get(s, now)) * 1000.0))
+        took = max(0.0, sent_at - arr_time[s]) * 1000.0 if s in arr_time else None
+        delivered_tail.append((s, took))
 
     def _buffer_view(buf, deadline_ms, now):
         # Build the buffer pane: recently-delivered tail + the held array, each with its arrival
@@ -294,6 +304,9 @@ def run(args, classifier):
                     inbound = bool(packet.is_inbound)
                     now = arrival(packet)
                     decision = engine.process(payload, inbound, flow, now)
+                    if engine.sessions.match_type != match_type:
+                        match_type = engine.sessions.match_type
+                        if dash: dash.set_match_type(match_type)
                     win = engine.rate.window(now)
                     sq = _seqof(payload) if (dash or trace) else None
                     if repair:          # flush any gaps that have waited past the deadline
@@ -338,15 +351,16 @@ def run(args, classifier):
                             lost = sum(b.lost for b in buffers.values())
                             worst = max((b.max_hold_ms for b in buffers.values()), default=0.0)
                             logging.info(
-                                "lim=%s | rx %d/%d cln %d/%d | tx %d/%d | chk %d seq %d skip %d dly %.0fms",
-                                lim, received, GAME_RATE, clean, GAME_RATE, sent, GAME_RATE,
+                                "%s lim=%s | rx %d/%d cln %d/%d | tx %d/%d | chk %d seq %d skip %d dly %.0fms",
+                                match_type or "--", lim, received, GAME_RATE, clean, GAME_RATE, sent, GAME_RATE,
                                 processed, rep, lost, worst,
                                 extra={"status": True},
                             )
                         else:
                             logging.info(
-                                "%slim=%s | rx %d/%d cln %d/%d | tx %d/%d | chk %d blk %d psd %d rl %d",
+                                "%s%s lim=%s | rx %d/%d cln %d/%d | tx %d/%d | chk %d blk %d psd %d rl %d",
                                 "[MON] " if args.monitor_only else "",
+                                match_type or "--",
                                 lim,
                                 received,
                                 GAME_RATE,
@@ -398,7 +412,10 @@ def run(args, classifier):
                     if inbound:          # chk counts inbound game packets inspected, not outbound
                         processed += 1
                         jm = jitter.get(flow) or jitter.setdefault(flow, JitterMonitor())
-                        jm.observe(now)   # detection only — counts micro-stalls SLIP/HOLD miss
+                        stalled = jm.observe(now)   # detection only — counts micro-stalls SLIP/HOLD miss
+                        prev_arrival = last_arrival.get(flow)
+                        delta_ms = None if prev_arrival is None else (now - prev_arrival) * 1000.0
+                        last_arrival[flow] = now
                     if inbound and decision.result is not None and decision.result.types:
                         # Count what's being manipulated, by type, whether we then block, repair or
                         # pass it. This is the "what got manipulated" view, shown live once per type.
@@ -445,6 +462,7 @@ def run(args, classifier):
                         prev_dup = buf.dup
                         ready = buf.offer(useq, packet, now)
                         _deliver(flow, ready, now)
+                        sent_at = time.perf_counter()
                         if dash:
                             # Clock cell = what the buffer did with THIS packet. offer() returns an
                             # empty list for two different reasons: a duplicate it dropped, or a clean
@@ -464,9 +482,9 @@ def run(args, classifier):
                             # _mark_delivered upgrades any that had been held to "reorder" (corrected).
                             if prev_next is not None and buf.next > prev_next:
                                 for s in range(max(prev_next, buf.next - BUFFER_ROWS), buf.next):
-                                    _mark_delivered(s, now)
+                                    _mark_delivered(s, sent_at)
                             elif prev_next is None and buf.next is not None:
-                                _mark_delivered(buf.next - 1, now)
+                                _mark_delivered(buf.next - 1, sent_at)
                             nxt, rows, note = _buffer_view(buf, deadline * 1000.0, now)
                             dash.set_buffer(nxt, rows, note,
                                             f"repaired {buf.repaired} · lost {buf.lost} · "
