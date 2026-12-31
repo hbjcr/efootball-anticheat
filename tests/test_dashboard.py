@@ -1,3 +1,4 @@
+import time
 import types
 import unittest
 from unittest import mock
@@ -154,12 +155,16 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(d._process.exitcode, 0)
 
     def test_losing_the_drawing_process_does_not_disturb_the_tool(self):
-        d = self.started()
-        d._process.terminate(); d._process.join(10)
-        d._thread.join(10)                           # the sender notices and stops on its own
-        self.assertFalse(d._thread.is_alive())
-        d.add_trace(2, "Clean", 18.5)                # state updates still work
-        d.stop()
+        for running_for in (0, 3):                   # dies while starting up, and while drawing
+            with self.subTest(running_for=running_for):
+                d = self.started()
+                time.sleep(running_for)
+                self.assertTrue(d._process.is_alive())
+                d._process.terminate(); d._process.join(10)
+                d._thread.join(10)                   # the sender notices and stops on its own
+                self.assertFalse(d._thread.is_alive())
+                d.add_trace(2, "Clean", 18.5)        # state updates still work
+                d.stop()
 
     def test_snapshot_is_a_copy(self):
         d = Dashboard()

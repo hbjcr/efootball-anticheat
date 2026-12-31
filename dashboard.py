@@ -316,6 +316,9 @@ class Dashboard:
     def _publish(self):
         try:
             while not self._stop.wait(1 / REDRAWS):
+                # Windows doesn't report a broken pipe if the process died before it opened its end.
+                if not self._process.is_alive():
+                    return
                 self._pipe.send(self.snapshot())
             self._pipe.send(None)             # tells it to leave the full-screen view
         except (OSError, ValueError):
@@ -329,7 +332,8 @@ class Dashboard:
         self._process.join(timeout=2)
         if self._process.is_alive():
             self._process.terminate()
-        self._pipe.close()
+        if not self._thread.is_alive():       # never close it under a send in progress
+            self._pipe.close()
         sys.setswitchinterval(self._old_switch)
 
 
