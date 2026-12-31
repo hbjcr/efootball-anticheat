@@ -1,10 +1,12 @@
 """Live terminal dashboard for the eFootball anti-cheat (rich-based).
 
 Live regions that redraw in place (no scrolling):
-  - Packets       : the raw arrival stream as  seq | decision  (Clean / REORDER / HOLD / …)
+  - Packets       : the raw arrival stream as  seq | decision  (Clean / REORDER / HOLD / …),
+                    newest arrival on top
   - Buffer        : the reorder buffer's live array — next expected seq, then each entry we have
                     (recently sent + currently held) as  seq | second | pkt(slot) | status,
-                    with a gap/deadline note, so the reconstruction (and its mistakes) are visible
+                    with a gap/deadline note, so the reconstruction (and its mistakes) are visible.
+                    Highest seq on top: held packets first, then delivered, newest to oldest
   - rx clock windows: the last few one-second windows as 54 cells, each an inbound packet's fate
                     (delivered / re-sequenced / held / filled / dropped), with the per-second rx rate
   - tx clock windows: the same, for the outbound stream to the opponent — each cell a sent packet
@@ -73,7 +75,8 @@ class Dashboard:
             self.trace.append((seq, decision))
 
     def set_buffer(self, next_seq, rows, note="", stats="", held=0, cap=0):
-        # rows: [(seq, second, slot, status, took_ms)], newest/held last. note: a gap/deadline line
+        # rows: [(seq, second, slot, status, took_ms)], newest/held last (render()
+        # draws them in reverse, newest on top). note: a gap/deadline line
         # shown under the array. held/cap: how many packets are waiting now, and the capacity.
         with self._lock:
             self.buffer_next = next_seq
@@ -184,7 +187,9 @@ class Dashboard:
             tt = Table(expand=False, show_edge=False, pad_edge=False, box=None, padding=(0, 2))
             tt.add_column("seq", justify="right", no_wrap=True)
             tt.add_column("decision", no_wrap=True)
-            for seq, decision in self.trace:
+            # Newest arrival first. Reversed, not sorted by seq: sorting would hide packets that
+            # arrived out of order, and would pin old rows on top when the game's counter restarts.
+            for seq, decision in reversed(self.trace):
                 style = "white" if decision.lower().startswith("clean") else "yellow"
                 tt.add_row(str(seq), Text(decision, style=style))
 
@@ -196,7 +201,7 @@ class Dashboard:
             bt.add_column("status", no_wrap=True)
             bt.add_column("took", justify="right", no_wrap=True)
             if self.buffer_rows:
-                for seq, second, slot, status, took in self.buffer_rows:
+                for seq, second, slot, status, took in reversed(self.buffer_rows):   # highest seq first
                     sym, style = self._BUF.get(status, ("·", "grey37"))
                     took_s = "-" if took is None else f"{took:.0f}ms"
                     bt.add_row(str(seq),

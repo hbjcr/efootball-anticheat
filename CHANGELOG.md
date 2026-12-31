@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.0-beta.23 — 2026-12-31
+
+Built on beta.21; the beta.22 changes are not included.
+
+* **Packets and buffer panes now list newest first.** Packets: latest arrival on top (still arrival
+  order, so out-of-order packets stay visible). Buffer: highest sequence on top, so held packets come
+  first, then delivered ones. Display only.
+* **Outbound packets are tracked in the tx clock windows in every case**, including flagged and dropped
+  ones, which used to land in the rx and packets panes.
+
 ## 0.1.0-beta.21 — 2026-12-30
 
 * **Buffer header now shows how many packets are waiting** — `next → N    holding M/64 packets`

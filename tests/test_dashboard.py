@@ -105,6 +105,23 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("missing", out)
         self.assertGreaterEqual(len(d.buffer_rows), 4)   # multiple entries, not one
 
+    def test_packets_are_listed_newest_arrival_first(self):
+        d = Dashboard(trace_rows=4)
+        for seq in (199, 200, 229, 201, 230):        # interleaved arrivals; 199 ages out
+            d.add_trace(seq, "Clean")
+        out = d.render_str(width=120)
+        self.assertNotIn("199", out)
+        pos = [out.index(str(s)) for s in (230, 201, 229, 200)]
+        self.assertEqual(pos, sorted(pos))           # arrival order reversed, not sorted by seq
+
+    def test_buffer_is_listed_highest_seq_first(self):
+        d = Dashboard()
+        d.set_buffer(777, [(31205, 434, 52, "sent", 0.0), (31206, 434, 53, "sent", 0.0),
+                           (31234, 434, 54, "held", 48.0), (31235, 435, 1, "held", 30.0)])
+        out = d.render_str(width=120)
+        pos = [out.index(str(s)) for s in (31235, 31234, 31206, 31205)]
+        self.assertEqual(pos, sorted(pos))
+
     def test_trace_is_bounded(self):
         d = Dashboard(trace_rows=5)
         for i in range(20):
