@@ -498,7 +498,9 @@ def run(args, classifier):
                         divert.send(packet)
                     elif args.monitor_only:
                         allowed += 1
-                        if dash:\n                            if inbound: dash.record(win, _fate(decision), seq=pseq); _packet(pseq, _decision(decision))\n                            else: dash.record_tx(win, _fate(decision), seq=sq)
+                        if dash:
+                            if inbound: dash.record(win, _fate(decision), seq=pseq); _packet(pseq, _decision(decision))
+                            else: dash.record_tx(win, _fate(decision), seq=sq)
                         if not trace and not dash:
                             logging.debug(
                                 "Detected inbound anomaly (monitor-only, allowed through): %s",
@@ -509,13 +511,17 @@ def run(args, classifier):
                     elif decision.drop:
                         blocked += 1
                         label = _block_label(getattr(decision.result, "anomaly_type", None))
-                        if dash:\n                            if inbound: dash.record(win, "drop", seq=pseq); _packet(pseq, _decision(decision))\n                            else: dash.record_tx(win, "drop", seq=sq)
+                        if dash:
+                            if inbound: dash.record(win, "drop", seq=pseq); _packet(pseq, _decision(decision))
+                            else: dash.record_tx(win, "drop", seq=sq)
                         if not trace and not dash:
                             logging.debug("Blocked inbound %s anomaly: %s", label, decision.describe())
                         _emit(sq, len(payload), _diag(decision), f"DROPPED (blocked {label})")
                     else:
                         allowed += 1
-                        if dash:\n                            if inbound: dash.record(win, _fate(decision), seq=pseq); _packet(pseq, _decision(decision))\n                            else: dash.record_tx(win, _fate(decision), seq=sq)
+                        if dash:
+                            if inbound: dash.record(win, _fate(decision), seq=pseq); _packet(pseq, _decision(decision))
+                            else: dash.record_tx(win, _fate(decision), seq=sq)
                         if not trace and not dash:
                             logging.debug("Allowed through (drop-limit reached — not dropping too many in a row): %s", decision.describe())
                         _emit(sq, len(payload), _diag(decision), "sent (drop-limit reached)")
