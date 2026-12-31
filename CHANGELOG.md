@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-beta.26 — 2026-12-31
+
+* **The dashboard now draws in its own process**, so redraws no longer compete with the packet loop. In a
+  real-time test at 54 packets/s each way, packets over 1 ms went from 1.1-1.6% to 0.3%. If the drawing
+  process dies, packets keep flowing.
+
 ## 0.1.0-beta.25 — 2026-12-31
 
 * **Fixed: `--dashboard` delayed some packets by 10 ms or more on their way to the game.** While the

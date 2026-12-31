@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """eFootball protocol-aware timing anomaly classifier and packet blocker."""
 from __future__ import annotations
-import argparse, logging, logging.handlers, queue, shutil, sys, time
+import argparse, logging, logging.handlers, multiprocessing, queue, shutil, sys, time
 from dataclasses import dataclass
 from typing import Optional
 
-__version__ = "0.1.0-beta.25"
+__version__ = "0.1.0-beta.26"
 
 SLOT_MS = 1000.0 / 54.0
 SLIP_MS = 40.0
@@ -230,4 +230,6 @@ def start(args):
     except KeyboardInterrupt: logging.info('Stopping the eFootball packet blocker.'); return 0
     return 0
 
-if __name__ == '__main__': raise SystemExit(main())
+if __name__ == '__main__':
+    multiprocessing.freeze_support()   # the dashboard's drawing process, when built as a standalone .exe
+    raise SystemExit(main())

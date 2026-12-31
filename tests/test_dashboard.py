@@ -1,4 +1,8 @@
+import types
 import unittest
+from unittest import mock
+
+import dashboard
 from dashboard import Dashboard, GAME_RATE
 
 
@@ -133,6 +137,37 @@ class DashboardTests(unittest.TestCase):
         out = d.render_str(width=120)
         pos = [out.index(str(s)) for s in (31235, 31234, 31206, 31205)]
         self.assertEqual(pos, sorted(pos))
+
+    def started(self):
+        """A dashboard drawing in its real separate process, as if on a terminal."""
+        d = Dashboard(version="v9")
+        with mock.patch.object(dashboard, "Console", lambda: types.SimpleNamespace(is_terminal=True)):
+            d.start()
+        self.addCleanup(d.stop)
+        return d
+
+    def test_drawing_process_starts_and_leaves_cleanly(self):
+        d = self.started()
+        d.add_trace(1, "Clean", 18.5); d.record(1, "clean", seq=1)
+        self.assertTrue(d._process.is_alive())
+        d.stop()
+        self.assertEqual(d._process.exitcode, 0)
+
+    def test_losing_the_drawing_process_does_not_disturb_the_tool(self):
+        d = self.started()
+        d._process.terminate(); d._process.join(10)
+        d._thread.join(10)                           # the sender notices and stops on its own
+        self.assertFalse(d._thread.is_alive())
+        d.add_trace(2, "Clean", 18.5)                # state updates still work
+        d.stop()
+
+    def test_snapshot_is_a_copy(self):
+        d = Dashboard()
+        d.record(1, "clean", seq=1); d.add_trace(1, "Clean")
+        snap = d.snapshot()
+        d.record(1, "drop", seq=2); d.add_trace(2, "Clean")
+        self.assertEqual(snap["rx_clocks"][0][1], ["clean"])
+        self.assertEqual(len(snap["trace"]), 1)
 
     def test_trace_is_bounded(self):
         d = Dashboard(trace_rows=5)

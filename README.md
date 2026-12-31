@@ -54,7 +54,7 @@ A sequence more than 256 behind the newest, or 10 consecutive steps counting up 
 - **tx clock windows** — the same for the outbound stream to the opponent: each cell a sent packet (`✓` delivered, `S` suppressed — a packet the `--limit-outbound` limiter actively trimmed; `·` = no packet in that slot, from ordinary ±1 per-second jitter or a slot your client simply didn't produce), with the per-second `tx` count and the first–last outbound seq for that second. A genuine outbound collapse shows as the count turning red, not as per-slot `S`;
 - **alerts** (spike / cheat-signature / anomaly notices), each stamped with the second and sequence it fired at (`[sec 35 · seq 34655]`) so you can place it in time, and a totals footer.
 
-Rendering runs on a background thread so it stays off the packet hot path. Install `rich` (`pip install rich`); if it's missing, `--dashboard` falls back to a scrolling three-pane trace (`seq=101 16B | HOLD (300ms) | delivered seq 101`).
+The dashboard draws in its own process, so redraws don't delay packets on their way to the game (you'll see a second Python process, or a second `anticheat.exe`, while it runs). Install `rich` (`pip install rich`); if it's missing, `--dashboard` falls back to a scrolling three-pane trace (`seq=101 16B | HOLD (300ms) | delivered seq 101`).
 
 **Manipulation spikes:** when inbound collapses well below 54/s while still flowing (0 < rate < 40/s), the tool logs `manipulation spike: inbound dropped to N/s — opponent ramping up` once on entry and clears on recovery — flagging the exact moment an opponent dials the cheat up mid-match (the "my players suddenly seize up" moment).
 

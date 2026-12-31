@@ -14,11 +14,14 @@ Live regions that redraw in place (no scrolling):
                     --limit-outbound limiter trimmed; an absent slot (jitter, or the client didn't
                     produce one) is a plain '·'. A real outbound collapse shows as the tx count red.
 
-Rendering runs on a background thread; the packet loop only does cheap state updates, so the
-hot path stays off the renderer. State updates are lock-guarded and never raise into the loop.
+Drawing runs in its own process, because a redraw takes ~10 ms or more of Python time and threads of one
+process take turns: drawn from a thread, it delayed packets on their way to the game. The packet
+loop only does cheap state updates; a small thread sends a copy of the state 8 times a second.
 If rich is not installed the backend keeps the plain scrolling trace instead.
 """
 import collections
+import multiprocessing
+import signal
 import sys
 import threading
 
@@ -28,9 +31,9 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-# Python runs one thread at a time. While a redraw runs (~10+ ms of work), an arriving packet has to
-# wait for its turn, by default up to 5 ms each time the packet loop needs one, and it needs several per
-# packet. Asking for the turn back after 0.1 ms keeps redraws from delaying packets.
+REDRAWS = 8             # per second
+# Python runs one thread at a time, and the packet loop can wait up to 5 ms (the default) for the thread
+# that sends the state. Asking for the turn back after 0.1 ms keeps that wait short.
 SWITCH_INTERVAL = 0.0001
 
 GAME_RATE = 54          # nominal rate; real traffic jitters ~53–55/s around it (not a hard target)
@@ -72,7 +75,8 @@ class Dashboard:
         self.totals = ""
         self.match_type = None                                 # "P2P" / "C-S", None between matches
         self._lock = threading.Lock()
-        self._live = None
+        self._process = None
+        self._pipe = None
         self._thread = None
         self._stop = threading.Event()
 
@@ -281,32 +285,70 @@ class Dashboard:
         con.print(self.render())
         return con.file.getvalue()
 
-    # ---- live loop (background thread; no-op when not a real terminal) ----
+    # ---- live drawing (a separate process; no-op when not a real terminal) ----
+    # The fields a redraw needs. The packet process sends them; the drawing process fills them in.
+    _VIEW = ("trace", "alerts", "buffer_next", "buffer_rows", "buffer_note", "buffer_stats", "buffer_held",
+             "buffer_cap", "rx_clocks", "tx_clocks", "totals", "match_type", "version", "flags")
+
+    def snapshot(self):
+        with self._lock:
+            view = {name: getattr(self, name) for name in self._VIEW}
+            for name in ("trace", "alerts", "buffer_rows"):
+                view[name] = list(view[name])
+            for name in ("rx_clocks", "tx_clocks"):         # rows are edited in place: copy them too
+                view[name] = [[row[0], list(row[1]), *row[2:]] for row in view[name]]
+        return view
+
     def start(self):
         if not Console().is_terminal:
             return self                       # headless (piped/redirected/tests): keep state only
         self._old_switch = sys.getswitchinterval()
         sys.setswitchinterval(SWITCH_INTERVAL)
-        self._live = Live(self.render(), refresh_per_second=8, screen=True, transient=False)
-        self._live.start()
-        self._thread = threading.Thread(target=self._loop, name="dashboard", daemon=True)
+        ctx = multiprocessing.get_context("spawn")
+        receiver, self._pipe = ctx.Pipe(duplex=False)
+        self._process = ctx.Process(target=_draw, args=(receiver,), name="dashboard", daemon=True)
+        self._process.start()
+        receiver.close()                      # only the drawing process reads; lets us notice if it dies
+        self._thread = threading.Thread(target=self._publish, name="dashboard", daemon=True)
         self._thread.start()
         return self
 
-    def _loop(self):
-        while not self._stop.wait(1 / 8):
-            try:
-                self._live.update(self.render())
-            except Exception:
-                pass
+    def _publish(self):
+        try:
+            while not self._stop.wait(1 / REDRAWS):
+                self._pipe.send(self.snapshot())
+            self._pipe.send(None)             # tells it to leave the full-screen view
+        except (OSError, ValueError):
+            pass                              # the drawing process is gone; packets keep flowing
 
     def stop(self):
         self._stop.set()
-        if self._thread:
-            self._thread.join(timeout=1)
-        if self._live:
+        if self._process is None:
+            return
+        self._thread.join(timeout=1)
+        self._process.join(timeout=2)
+        if self._process.is_alive():
+            self._process.terminate()
+        self._pipe.close()
+        sys.setswitchinterval(self._old_switch)
+
+
+def _draw(pipe):
+    """The drawing process: show the newest snapshot until told to stop or the tool goes away."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)            # Ctrl+C is the packet process's to handle
+    view = Dashboard()
+    with Live(view.render(), auto_refresh=False, screen=True) as live:
+        while True:
             try:
-                self._live.stop()
+                state = pipe.recv()
+                while state is not None and pipe.poll():    # fell behind: skip to the newest
+                    state = pipe.recv()
+            except (EOFError, OSError):
+                return
+            if state is None:
+                return
+            view.__dict__.update(state)
+            try:
+                live.update(view.render(), refresh=True)
             except Exception:
-                pass
-            sys.setswitchinterval(self._old_switch)
+                pass                                        # e.g. mid-resize; the next one redraws
