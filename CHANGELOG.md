@@ -9,6 +9,8 @@ Built on beta.21; the beta.22 changes are not included.
   first, then delivered ones. Display only.
 * **Outbound packets are tracked in the tx clock windows in every case**, including flagged and dropped
   ones, which used to land in the rx and packets panes.
+* **The Windows download now includes `rich`**, so `--dashboard` works in the `.exe` without falling back
+  to the scrolling trace.
 
 ## 0.1.0-beta.21 — 2026-12-30
 

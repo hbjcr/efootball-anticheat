@@ -69,13 +69,15 @@ jobs:
             anticheat.py
 
       # --- Windows: Nuitka uses MSVC (present on the runner). pydivert ships the
-      # WinDivert .dll/.sys as package data, which must be bundled explicitly.
+      # WinDivert .dll/.sys as package data, which must be bundled explicitly. rich draws
+      # --dashboard; its width tables are loaded by name, so they are
+      # listed; pygments (syntax highlighting) is unused and would add hundreds of modules.
       - name: Install build deps (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          pip install "nuitka[onefile]" pydivert
+          pip install "nuitka[onefile]" pydivert "rich>=13.0.0"
       - name: Build (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -83,6 +85,8 @@ jobs:
           python -m nuitka --onefile --assume-yes-for-downloads --msvc=latest `
             --include-module=backends.windows_windivert `
             --include-package=pydivert --include-package-data=pydivert `
+            --include-module=dashboard --include-package=rich._unicode_data `
+            --nofollow-import-to=pygments `
             --output-filename=anticheat.exe `
             anticheat.py
 

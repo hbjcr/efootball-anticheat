@@ -7,6 +7,18 @@ from backends import windows_windivert
 @unittest.skipUnless(sys.platform == "win32" and os.environ.get("ANTICHEAT_DRIVER_TEST"),
                      "set ANTICHEAT_DRIVER_TEST=1 on Windows, as Administrator")
 class WinDivertDriverTests(unittest.TestCase):
+    def start_blocker(self, args):
+        """Run the backend and return once its driver handle is really open (not once it logs)."""
+        import pydivert
+        opened, real_open = threading.Event(), pydivert.WinDivert.open
+        def open_and_signal(handle):
+            result = real_open(handle)
+            opened.set()
+            return result
+        with mock.patch.object(pydivert.WinDivert, "open", open_and_signal):
+            threading.Thread(target=windows_windivert.run, args=(args, None), daemon=True).start()
+            self.assertTrue(opened.wait(10), "driver did not open")
+
     def test_driver_opens_and_traffic_passes(self):
         """Loopback only, so this covers opening, reading and reinjecting, not blocking."""
         receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -23,12 +35,8 @@ class WinDivertDriverTests(unittest.TestCase):
         self.addCleanup(setattr, windows_windivert, "_arrival_clock", real_clock)
         args = types.SimpleNamespace(filter=f"udp and udp.DstPort == {port}", block_types={"HOLD"},
                                      monitor_only=False, max_drop_run=0)
-        with self.assertLogs(level="INFO") as logs:
-            threading.Thread(target=windows_windivert.run, args=(args, None), daemon=True).start()
-            for _ in range(100):
-                if any("waiting for UDP packets" in line for line in logs.output): break
-                time.sleep(.1)
-            else: self.fail("driver did not open: " + "\n".join(logs.output))
+        with self.assertLogs(level="INFO"):
+            self.start_blocker(args)
             sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             for i in range(50): sender.sendto(b"\x00\x00" + i.to_bytes(2, "big") + bytes(12), ("127.0.0.1", port))
             got = [receiver.recv(100)[3] for _ in range(50)]
@@ -76,12 +84,9 @@ class WinDivertDriverTests(unittest.TestCase):
         args = types.SimpleNamespace(filter=f"udp and udp.DstPort == {port}", monitor_only=False, max_drop_run=0,
                                      block_types={"SLIP", "HOLD", "BURST", "STALL", "REORDER", "TIMING", "DUPLICATE"})
         with mock.patch.object(windows_windivert, "Engine", Recorder), \
-             mock.patch.object(windows_windivert, "PRIORITY", 1000), self.assertLogs(level="INFO") as logs, \
+             mock.patch.object(windows_windivert, "PRIORITY", 1000), self.assertLogs(level="INFO"), \
              pydivert.WinDivert("false", priority=2000) as inject:
-            threading.Thread(target=windows_windivert.run, args=(args, None), daemon=True).start()
-            for _ in range(100):
-                if any("waiting for UDP packets" in line for line in logs.output): break
-                time.sleep(.1)
+            self.start_blocker(args)
             start = time.perf_counter()
             for tag, (at, seq) in enumerate(plan):
                 while time.perf_counter() - start < at: pass
