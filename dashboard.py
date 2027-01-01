@@ -99,15 +99,24 @@ class Dashboard:
             self.buffer_held = held
             self.buffer_cap = cap
 
-    def alert(self, text):
-        # Stamp with the live inbound position so the alert can be placed in time.
+    def alert(self, text, ctx=None, replace=None):
+        # Stamp with the live inbound position so the alert can be placed in time, unless ctx says
+        # otherwise. replace: an alert returned earlier, to update where it stands. Returns the alert.
         with self._lock:
-            ctx = ""
-            if self.ctx_window is not None:
+            if ctx is None:
+                ctx = ""
+            if not ctx and self.ctx_window is not None:
                 ctx = f"sec {self.ctx_window}"
                 if self.ctx_seq is not None:
                     ctx += f" · seq {self.ctx_seq}"
-            self.alerts.append((text, ctx))
+            entry = (text, ctx)
+            for i, old in enumerate(self.alerts):
+                if old is replace:
+                    self.alerts[i] = entry
+                    return entry
+            if replace is None:                       # one that has scrolled off is not brought back
+                self.alerts.append(entry)
+            return entry
 
     @staticmethod
     def _rec(clocks, window, fate, count, seq):

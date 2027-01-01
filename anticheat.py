@@ -5,7 +5,7 @@ import argparse, logging, logging.handlers, multiprocessing, queue, shutil, sys,
 from dataclasses import dataclass
 from typing import Optional
 
-__version__ = "0.1.0-beta.27"
+__version__ = "0.1.0-beta.28"
 
 SLOT_MS = 1000.0 / 54.0
 SLIP_MS = 40.0

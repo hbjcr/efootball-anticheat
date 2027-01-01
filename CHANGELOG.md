@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-beta.28 — 2027-01-01
+
+* **New alert when micro-stalls come close together** (5 or more within 10 seconds), e.g. `20 micro-stalls in
+  15 s · server 222 ms behind [10:38:43]`. It is stamped with the time of the first one and updates in place
+  until they stop. In P2P it says `opponent` instead of `server`. Alert only: nothing is blocked differently.
+
 ## 0.1.0-beta.27 — 2027-01-01
 
 * **The rx and tx clock window titles show the actual rate**, e.g. `rx clock windows (46/s)`, updated every

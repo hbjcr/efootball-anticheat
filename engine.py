@@ -44,6 +44,57 @@ class JitterMonitor:
         return stalled
 
 
+class StallCluster:
+    """Notices micro-stalls that come close together, and how far the sender fell behind meanwhile.
+
+    Detection only. A cluster starts at TRIGGER stalls within WITHIN seconds and ends after QUIET
+    seconds without one. "Behind" compares the two send clocks over the cluster: packets we sent
+    minus how far the sender's sequence advanced, as time. Lost packets don't count, since the
+    sequence still advances, and a stall that is caught up afterwards brings it back to 0. The two
+    clocks tick out of step, so each reading is averaged over half a second of packets.
+    """
+    TRIGGER, WITHIN, QUIET, AVERAGE = 5, 10.0, 10.0, 27
+
+    def __init__(self):
+        self.sent = 0           # our packets on this connection
+        self.newest = None      # newest sequence received
+        self.leads = deque(maxlen=self.AVERAGE)   # our sent count minus the newest sequence, per packet
+        self.recent = []        # (time, average lead just before it) per recent stall
+        self.start = None       # the cluster's first stall, same fields
+        self.count = 0
+        self.last = 0.0
+
+    def received(self, now, seq, stalled):
+        """Call per inbound game packet. True while a cluster is on (also on the call that ends it)."""
+        restarted = self.newest is not None and seq < self.newest - 256
+        if restarted:           # new half or match: the old reference no longer applies
+            ended = self.start is not None
+            self.newest, self.recent, self.start, self.count = seq, [], None, 0
+            self.leads.clear()
+            self.leads.append(self.sent - seq)
+            return ended
+        before = (now, self._lead())                  # as it was before this packet
+        self.newest = seq if self.newest is None else max(self.newest, seq)
+        self.leads.append(self.sent - self.newest)
+        if self.start is not None and now - self.last > self.QUIET:
+            self.recent, self.start, self.count = [], None, 0
+        if stalled:
+            self.last = now
+            if self.start is not None: self.count += 1
+            else:
+                self.recent = [r for r in self.recent if now - r[0] <= self.WITHIN] + [before]
+                if len(self.recent) >= self.TRIGGER: self.start, self.count = self.recent[0], len(self.recent)
+        return self.start is not None
+
+    def _lead(self):
+        return sum(self.leads) / len(self.leads) if self.leads else 0.0
+
+    def text(self, sender):
+        behind = (self._lead() - self.start[1]) * SLOT_MS
+        return (f"{self.count} micro-stalls in {max(1, round(self.last - self.start[0]))} s · "
+                f"{sender} {max(0, behind):.0f} ms behind")
+
+
 class SmoothBuffer:
     """EXPERIMENTAL playout (de-jitter) buffer. Releases inbound packets to the game on an even
     ~one-slot cadence, spreading a held-and-released catch-up burst back out instead of forwarding

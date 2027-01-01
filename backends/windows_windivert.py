@@ -4,7 +4,7 @@ import ctypes
 import logging
 import time
 from collections import Counter, deque
-from engine import GAME_RATE, Engine, JitterMonitor, ReorderBuffer, SmoothBuffer
+from engine import GAME_RATE, Engine, JitterMonitor, ReorderBuffer, SmoothBuffer, StallCluster
 
 DEFAULT_FILTER = "udp"
 PRIORITY = 30000
@@ -112,6 +112,22 @@ def run(args, classifier):
         else:
             logging.warning(msg)
 
+    def _cluster(flow, cl, active, mode):
+        # Micro-stalls close together: one alert, stamped with the time of the first stall and kept
+        # up to date until they stop. Without the dashboard, one log line when it starts.
+        if not active or cl.start is None:
+            cluster_alerts.pop(flow, None)
+            return
+        msg = cl.text("server" if mode == "client-server" else "opponent")
+        began = time.strftime("%H:%M:%S", time.localtime(cl.start[0] + to_wall))
+        shown = cluster_alerts.get(flow)
+        if dash:
+            if shown is None or shown[0] != msg:
+                cluster_alerts[flow] = dash.alert(msg, ctx=began, replace=shown)
+        elif shown is None:
+            cluster_alerts[flow] = (msg, began)
+            logging.warning("%s [%s]", msg, began)
+
     def _fate(decision, dropped=False):
         if dropped:
             return "drop"
@@ -149,6 +165,8 @@ def run(args, classifier):
     jitter = {}             # inbound flow -> JitterMonitor (detection only, every mode)
     # Buffer-pane bookkeeping (dashboard only): where/when each inbound seq arrived, what the buffer
     # did with it, and the delivered tail with per-packet in-tool processing time.
+    clusters = {}           # inbound flow -> StallCluster (micro-stalls close together)
+    cluster_alerts = {}     # inbound flow -> its alert on the dashboard, updated while it lasts
     last_arrival = {}       # inbound flow -> arrival time of its previous game packet
     match_type = None       # "P2P" / "C-S" while a match is being inspected
     stalled = False         # this inbound packet's gap is in the micro-stall band
@@ -272,13 +290,13 @@ def run(args, classifier):
     if repair: extras += " · repair on (anomalies delivered in order, not dropped)"
     if fill_gaps: extras += " · EXPERIMENTAL fill-gaps on (lost slots get a synthesised stand-in)"
     if smooth: extras += " · EXPERIMENTAL smooth on (catch-up bursts paced out to an even cadence)"
+    # Packets are stamped by the performance counter; recordings and alerts need the time of day.
+    to_wall = time.time() - time.perf_counter()
     recorder = None
     if getattr(args, "record", None):
         from recorder import Recorder
         recorder = Recorder(args.record)
         extras += f" · recording to {recorder.path.name}"
-        # Packets are stamped by the performance counter; a recording needs the time of day.
-        to_wall = time.time() - time.perf_counter()
     logging.info("eFootball anti-cheat v%s · WinDivert · blocking %s%s · watching for matches",
                  __version__, blocking, extras)
     if repair:
@@ -390,6 +408,9 @@ def run(args, classifier):
                         elif not dash and status_window - last_summary_window >= SUMMARY_EVERY:
                             last_summary_window = status_window
                             logging.info("inspecting — %s", totals())
+                    if decision.mode and not inbound:
+                        back = (flow[1], flow[0], flow[3], flow[2])
+                        if back in clusters: clusters[back].sent += 1
                     if decision.rate_limited:
                         budget = engine.outbound_budget()
                         window = engine.rate.window(now)
@@ -422,6 +443,9 @@ def run(args, classifier):
                         processed += 1
                         jm = jitter.get(flow) or jitter.setdefault(flow, JitterMonitor())
                         stalled = jm.observe(now)   # detection only — counts micro-stalls SLIP/HOLD miss
+                        if decision.result is not None:
+                            cl = clusters.get(flow) or clusters.setdefault(flow, StallCluster())
+                            _cluster(flow, cl, cl.received(now, decision.result.sequence, stalled), decision.mode)
                         prev_arrival = last_arrival.get(flow)
                         delta_ms = None if prev_arrival is None else (now - prev_arrival) * 1000.0
                         last_arrival[flow] = now

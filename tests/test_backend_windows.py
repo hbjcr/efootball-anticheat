@@ -203,6 +203,44 @@ class WindowsBackendTests(unittest.TestCase):
                 with self.assertLogs(level="INFO") as logs: run(game, repair_reorder=repair)
                 self.assertTrue(any(f"{label} lim=OFF" in l for l in logs.output), logs.output)
 
+    def cluster_alerts(self, gaps, sends=True, build=p2p, lose=()):
+        """Arrivals with the given gaps (ms) after activation; returns the micro-stall alerts."""
+        import dashboard
+        made = []
+        class Keep(dashboard.Dashboard):
+            def __init__(self, *a, **k): super().__init__(*a, **k); made.append(self)
+        pkts = [packet(1 + i / 54, build(i)) for i in range(150)]
+        t = pkts[-1].t
+        for n, gap in enumerate(gaps):
+            t += gap / 1000
+            if n not in lose: pkts.append(packet(t, build(150 + n)))
+        if sends: pkts += [packet(1.007 + i / 54, build(i), inbound=False) for i in range(int((t - 1) * 54))]
+        with mock.patch("dashboard.Dashboard", Keep): run(sorted(pkts, key=lambda p: p.t), dashboard=True)
+        return [a for a in made[0].alerts if "micro-stalls in" in a[0]]
+
+    def test_micro_stalls_close_together_raise_one_alert(self):
+        # 12 skipped beats, one a second, then steady: the sender ends 12 beats behind
+        got = self.cluster_alerts(([37.0] + [1000 / 54] * 52) * 12 + [1000 / 54] * 200)
+        self.assertEqual(len(got), 1)
+        count, behind = (int(got[0][0].split()[i]) for i in (0, -3))
+        self.assertEqual(count, 12)
+        self.assertAlmostEqual(behind, 12 * 18.52, delta=19)
+        self.assertIn("opponent", got[0][0])
+        self.assertRegex(got[0][1], r"^\d\d:\d\d:\d\d$")
+
+    def test_stalls_that_catch_up_are_not_left_behind(self):
+        got = self.cluster_alerts(([36.0, 1.04] + [1000 / 54] * 52) * 8)
+        self.assertEqual(len(got), 1)
+        self.assertLessEqual(int(got[0][0].split()[-3]), 19)
+
+    def test_scattered_micro_stalls_raise_no_alert(self):
+        self.assertEqual(self.cluster_alerts(([37.0] + [1000 / 54] * 161) * 8), [])   # one every 3 s
+
+    def test_lost_packets_do_not_count_as_behind(self):
+        got = self.cluster_alerts([1000 / 54] * 600, lose=set(range(10, 500, 50)))
+        self.assertEqual(len(got), 1)                            # each loss leaves a 37 ms gap
+        self.assertLessEqual(int(got[0][0].split()[-3]), 19)     # but the sender's clock kept time
+
     def test_clock_titles_follow_the_actual_rate(self):
         import dashboard
         titles = []
