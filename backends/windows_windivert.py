@@ -325,6 +325,8 @@ def run(args, classifier):
     try:
         with pydivert.WinDivert(expression, priority=PRIORITY) as divert:
             for packet in divert:
+                reached_tool = time.perf_counter()
+                timed = None            # (driver stamp, inbound, size) of a game packet, when recording
                 try:
                     if packet.udp is None:
                         divert.send(packet)
@@ -335,6 +337,8 @@ def run(args, classifier):
                     now = arrival(packet)
                     if recorder: recorder.add(now + to_wall, packet.raw, flow[2:])   # before we touch it
                     decision = engine.process(payload, inbound, flow, now)
+                    if recorder and decision.mode and getattr(packet, "timestamp", 0):
+                        timed = (now, inbound, len(payload))
                     if engine.sessions.match_type != match_type:
                         match_type = engine.sessions.match_type
                         if dash: dash.set_match_type(match_type)
@@ -585,6 +589,10 @@ def run(args, classifier):
                 except Exception:
                     logging.exception("Error while processing a packet; letting it through unchanged.")
                     divert.send(packet)
+                finally:
+                    if timed:
+                        recorder.add_timing(timed[0] + to_wall, reached_tool + to_wall,
+                                            time.perf_counter() + to_wall, *timed[1:])
     except Exception:
         logging.exception("Packet capture stopped because of an error.")
         raise

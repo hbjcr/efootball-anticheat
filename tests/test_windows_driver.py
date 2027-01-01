@@ -1,5 +1,5 @@
 """Real WinDivert driver. Needs Windows, Administrator and pydivert; runs in CI."""
-import os, socket, struct, sys, tempfile, threading, time, types, unittest
+import csv, os, socket, struct, sys, tempfile, threading, time, types, unittest
 from unittest import mock
 
 from backends import windows_windivert
@@ -83,6 +83,8 @@ class WinDivertDriverTests(unittest.TestCase):
         plan.sort()
 
         dropped, passed, real_engine = [], [], windows_windivert.Engine
+        timing_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)   # the blocker keeps it open
+        self.addCleanup(timing_dir.cleanup)
         class Recorder(real_engine):
             def process(self, payload, inbound, flow, now):
                 decision = super().process(payload, inbound, flow, now)
@@ -90,6 +92,7 @@ class WinDivertDriverTests(unittest.TestCase):
                     (dropped if decision.drop else passed).append(struct.unpack(">I", payload[4:8])[0])
                 return decision
         args = types.SimpleNamespace(filter=f"udp and udp.DstPort == {port}", monitor_only=False, max_drop_run=0,
+                                     record=os.path.join(timing_dir.name, "s.pcap"),
                                      block_types={"SLIP", "HOLD", "BURST", "STALL", "REORDER", "TIMING", "DUPLICATE"})
         with mock.patch.object(windows_windivert, "Engine", Recorder), \
              mock.patch.object(windows_windivert, "PRIORITY", 1000), self.assertLogs(level="INFO"), \
@@ -111,6 +114,13 @@ class WinDivertDriverTests(unittest.TestCase):
         self.assertIn(duplicate, dropped)
         self.assertEqual(sorted(received), sorted(passed))
         self.assertFalse(set(received) & set(dropped))
+        # driver -> tool, with the real driver's stamps
+        with open(os.path.join(timing_dir.name, "s.timing.csv")) as f: rows = list(csv.DictReader(f))
+        waits = sorted(float(r["wait_ms"]) for r in rows)
+        print(f"driver to tool, {len(rows)} packets: typical {waits[len(waits) // 2]:.3f} ms, slowest {waits[-1]:.3f} ms")
+        self.assertGreater(len(rows), 150)
+        self.assertGreater(waits[0], -1)
+        self.assertLess(waits[-1], 2000)
 
 if __name__ == "__main__":
     unittest.main()

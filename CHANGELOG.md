@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-beta.30 — 2027-01-01
+
+* **`--record` also saves when the tool got each game packet.** Next to `session.pcap` you get
+  `session.timing.csv`: the driver's time, the time the tool received the packet and the time it was done with
+  it, for both directions. The typical and slowest delay are printed when you stop the tool.
+
 ## 0.1.0-beta.29 — 2027-01-01
 
 * **Micro-stalls show as `M` in the rx clock windows**, in the slot where the late packet arrived, instead of

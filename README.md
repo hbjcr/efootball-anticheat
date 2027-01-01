@@ -227,6 +227,8 @@ Add `--record FILE` to any live run to save the traffic to a `.pcap`:
 
 It records from the moment the tool starts until you stop it with Ctrl+C, so one file can hold several matches. The packets are saved as they arrived, before the tool blocks, repairs or limits anything, so the file shows what the connection did, not what the game received. It's the same UDP traffic `efootball-monitor --record` saves (everything except DNS, NTP and similar), so other programs' UDP is included.
 
+Next to it, `session.timing.csv` shows how long the tool itself took with each game packet: `driver_time` (when it reached the PC), `tool_received`, `tool_finished` (sent on, or held or dropped), and the two delays in ms. The typical and slowest delay are also printed when you stop.
+
 An existing file is never overwritten: the next recording becomes `session-2.pcap`. Open recordings with `--replay` below, `efootball-monitor replay` or Wireshark. They contain your and your opponents' IP addresses: run `efootball-monitor anonymize` before sharing one.
 
 ## Check a capture (`--replay`)

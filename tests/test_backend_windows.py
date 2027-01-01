@@ -303,6 +303,23 @@ class WindowsBackendTests(unittest.TestCase):
             self.assertEqual(cells.count("stall"), labels.count("Micro-stall"))
             self.assertIn("M micro-stall", made[0].render_str(200))
 
+    def test_recording_saves_driver_and_tool_times(self):
+        import csv, os, tempfile
+        pkts = self.activated([100, 101])
+        pkts += [packet(p.t + .004, p2p(i), inbound=False) for i, p in enumerate(pkts)]
+        pkts.sort(key=lambda p: p.t)
+        for p in pkts: p.raw, p.timestamp = memoryview(b"x" * 40), 1
+        slow = pkts[-3]                               # the tool gets this one 80 ms after the driver did
+        clock = lambda: lambda p: p.t - (.080 if p is slow else .0005)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(windows_windivert, "_arrival_clock", clock):
+            with self.assertLogs(level="INFO") as logs: run(pkts, record=os.path.join(folder, "s.pcap"))
+            with open(os.path.join(folder, "s.timing.csv")) as f: rows = list(csv.DictReader(f))
+        self.assertEqual({r["direction"] for r in rows}, {"in", "out"})
+        waits = sorted(float(r["wait_ms"]) for r in rows)
+        self.assertAlmostEqual(waits[0], .5, places=2); self.assertAlmostEqual(waits[-1], 80, places=2)
+        self.assertTrue(all(float(r["total_ms"]) >= float(r["wait_ms"]) for r in rows))
+        self.assertTrue(any("typical 0.50 ms, slowest 80.00 ms" in line for line in logs.output), logs.output)
+
     def test_took_measures_real_time_for_a_passthrough(self):
         # The driver stamped each packet 0.25 ms before the tool finished sending it.
         import dashboard
