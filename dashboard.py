@@ -44,6 +44,7 @@ LANE = 56               # display lane width — leaves room for a legit 55/56-p
 # fate key -> (symbol, rich style)
 FATES = {
     "clean":      ("✓", "green"),
+    "stall":      ("M", "bold yellow"),   # rx only: delivered, but late enough to be a micro-stall
     "reorder":    ("R", "yellow"),
     "hold":       ("H", "cyan"),
     "fill":       ("F", "magenta"),
@@ -52,7 +53,7 @@ FATES = {
     "pending":    ("·", "grey37"),
 }
 
-RX_LEGEND = "  ✓ delivered   R re-sequenced   H held/late   F filled   ✗ dropped   · not yet"
+RX_LEGEND = "  ✓ delivered   M micro-stall   R re-sequenced   H held/late   F filled   ✗ dropped   · not yet"
 TX_LEGEND = "  ✓ delivered   S suppressed   · not yet"
 
 

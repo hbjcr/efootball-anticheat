@@ -284,6 +284,25 @@ class WindowsBackendTests(unittest.TestCase):
             flows, rows, _ = analyze(got, ALL, local_ip=LOCAL)   # PEER is a reserved address
             self.assertEqual(sum(sum(f.blocked.values()) for f in flows.values()), 1)
 
+    def test_micro_stall_shows_in_the_rx_clock_window(self):
+        import dashboard
+        for repair in (True, False):
+            made = []
+            class Keep(dashboard.Dashboard):
+                def __init__(self, *a, **k): super().__init__(*a, **k); made.append(self)
+            pkts = self.activated([100])
+            t = pkts[-1].t
+            for seq, gap in ((101, .0185), (102, .0381), (103, .0185), (104, .120)):
+                t += gap; pkts.append(packet(t, p2p(seq)))
+            with mock.patch("dashboard.Dashboard", Keep):
+                run(pkts, repair_reorder=repair, dashboard=True)
+            cells = [f for row in made[0].rx_clocks for f in row[1]]
+            labels = [label for _, label, _ in made[0].trace]
+            self.assertEqual(cells[-5:-1], ["clean", "clean", "stall", "clean"])
+            self.assertEqual(cells[-1], "hold" if repair else "drop")      # a HOLD keeps its own mark
+            self.assertEqual(cells.count("stall"), labels.count("Micro-stall"))
+            self.assertIn("M micro-stall", made[0].render_str(200))
+
     def test_took_measures_real_time_for_a_passthrough(self):
         # The driver stamped each packet 0.25 ms before the tool finished sending it.
         import dashboard

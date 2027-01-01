@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-beta.29 — 2027-01-01
+
+* **Micro-stalls show as `M` in the rx clock windows**, in the slot where the late packet arrived, instead of
+  `✓`. Same packets as the `Micro-stall` label in the packets pane, but they stay visible for about 6 seconds.
+  Display only.
+
 ## 0.1.0-beta.28 — 2027-01-01
 
 * **New alert when micro-stalls come close together** (5 or more within 10 seconds), e.g. `20 micro-stalls in

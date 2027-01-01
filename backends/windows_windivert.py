@@ -128,6 +128,11 @@ def run(args, classifier):
             cluster_alerts[flow] = (msg, began)
             logging.warning("%s [%s]", msg, began)
 
+    def _cell(fate):
+        # The packet's mark in the rx clock window: M when the packets pane says Micro-stall. Only
+        # replaces a plain delivered mark, like the label; the packet is still delivered and clean.
+        return "stall" if stalled and fate == "clean" else fate
+
     def _fate(decision, dropped=False):
         if dropped:
             return "drop"
@@ -507,7 +512,7 @@ def run(args, classifier):
                                 fate = "drop"                   # duplicate / too late
                             else:
                                 fate = "hold"                   # held, waiting for an earlier seq
-                            dash.record(win, fate, seq=useq)
+                            dash.record(win, _cell(fate), seq=useq)
                             _packet(useq, _decision(decision))
                             # Buffer disposition for THIS packet (⏳ "held" while still waiting).
                             fate_of[useq] = "held" if (fate == "hold" and not ready) else fate
@@ -543,7 +548,7 @@ def run(args, classifier):
                     pseq = decision.result.sequence if (inbound and decision.result) else sq
                     if not decision.flagged:
                         if dash:
-                            if inbound: dash.record(win, "clean", seq=pseq); _packet(pseq, "Clean")
+                            if inbound: dash.record(win, _cell("clean"), seq=pseq); _packet(pseq, "Clean")
                             else: dash.record_tx(win, "clean", seq=sq)
                         _emit(sq, len(payload), "clean", "sent unchanged")
                         divert.send(packet)
