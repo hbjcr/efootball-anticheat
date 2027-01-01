@@ -164,7 +164,7 @@ class WindowsBackendTests(unittest.TestCase):
             pkts += [packet(t + .0185, p2p(101)), packet(t + .0635, p2p(103)), packet(t + .0660, p2p(102))]
             with mock.patch("dashboard.Dashboard", Keep):
                 run(pkts, repair_reorder=repair, dashboard=True)
-            got = [(seq, round(delta, 2)) for seq, _, delta in list(made[0].trace)[-3:]]
+            got = [(seq, round(delta, 2)) for seq, _, delta, _ in list(made[0].trace)[-3:]]
             self.assertEqual(got, [(101, 18.5), (103, 45.0), (102, 2.5)])   # arrival order
 
     def test_micro_stall_replaces_clean_in_the_packets_pane(self):
@@ -179,7 +179,7 @@ class WindowsBackendTests(unittest.TestCase):
                 t += gap; pkts.append(packet(t, p2p(seq)))
             with mock.patch("dashboard.Dashboard", Keep):
                 dropped = run(pkts, repair_reorder=repair, dashboard=True)
-            got = [(seq, label) for seq, label, _ in list(made[0].trace)[-5:]]
+            got = [(seq, label) for seq, label, *_ in list(made[0].trace)[-5:]]
             self.assertEqual(got[:4], [(101, "Clean"), (102, "Micro-stall"), (103, "Clean"), (104, "Clean")])
             self.assertEqual(got[4], (105, "HOLD"))              # an existing label is never replaced
             self.assertNotIn(102, [_seq(p) for p in dropped])    # label only: not blocked
@@ -297,7 +297,7 @@ class WindowsBackendTests(unittest.TestCase):
             with mock.patch("dashboard.Dashboard", Keep):
                 run(pkts, repair_reorder=repair, dashboard=True)
             cells = [f for row in made[0].rx_clocks for f in row[1]]
-            labels = [label for _, label, _ in made[0].trace]
+            labels = [label for _, label, *_ in made[0].trace]
             self.assertEqual(cells[-5:-1], ["clean", "clean", "stall", "clean"])
             self.assertEqual(cells[-1], "hold" if repair else "drop")      # a HOLD keeps its own mark
             self.assertEqual(cells.count("stall"), labels.count("Micro-stall"))
@@ -319,6 +319,38 @@ class WindowsBackendTests(unittest.TestCase):
         self.assertAlmostEqual(waits[0], .5, places=2); self.assertAlmostEqual(waits[-1], 80, places=2)
         self.assertTrue(all(float(r["total_ms"]) >= float(r["wait_ms"]) for r in rows))
         self.assertTrue(any("typical 0.50 ms, slowest 80.00 ms" in line for line in logs.output), logs.output)
+
+    def test_tx_rows_go_to_zero_when_the_game_stops_sending(self):
+        import dashboard
+        made = []
+        class Keep(dashboard.Dashboard):
+            def __init__(self, *a, **k): super().__init__(*a, **k); made.append(self)
+        pkts = [packet(1 + i / 54, p2p(i)) for i in range(54 * 12)]              # the server keeps going
+        pkts += [packet(1.005 + i / 54, p2p(i), inbound=False) for i in range(54 * 7)]
+        with mock.patch("dashboard.Dashboard", Keep):
+            run(sorted(pkts, key=lambda p: p.t), dashboard=True)
+        counts = [row[2] for row in made[0].tx_clocks]
+        self.assertEqual(counts[-3:], [0, 0, 0])
+        self.assertIn(54, counts)                                                # earlier rows are kept
+        self.assertEqual([row[0] for row in made[0].tx_clocks], sorted({row[0] for row in made[0].tx_clocks}))
+        self.assertIn("tx  0", made[0].render_str(200))
+
+    def test_driver_latency_is_shown_for_every_packet(self):
+        import dashboard
+        for repair in (True, False):
+            made = []
+            class Keep(dashboard.Dashboard):
+                def __init__(self, *a, **k): super().__init__(*a, **k); made.append(self)
+            pkts = self.activated([100, 101, 102])
+            for p in pkts: p.timestamp = 1
+            slow = pkts[-2]                           # the tool got to this one 7 ms after the driver
+            clock = lambda: lambda p: p.t - (.007 if p is slow else .00008)
+            with mock.patch("dashboard.Dashboard", Keep), \
+                 mock.patch.object(windows_windivert, "_arrival_clock", clock):
+                run(pkts, repair_reorder=repair, dashboard=True)
+            self.assertEqual([round(latency, 2) for *_, latency in list(made[0].trace)[-3:]], [.08, 7.0, .08])
+            out = made[0].render_str(200)
+            self.assertIn("driver latency", out); self.assertIn("7.00ms", out)
 
     def test_took_measures_real_time_for_a_passthrough(self):
         # The driver stamped each packet 0.25 ms before the tool finished sending it.

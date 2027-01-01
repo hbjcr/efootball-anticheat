@@ -155,7 +155,7 @@ def run(args, classifier):
         if dash:
             if stalled and decision_label == "Clean":
                 decision_label = "Micro-stall"
-            dash.add_trace(seq if seq is not None else "-", decision_label, delta_ms)
+            dash.add_trace(seq if seq is not None else "-", decision_label, delta_ms, latency_ms)
 
     def _emit(sq, size, mid, right):
         # Scrolling three-pane fallback when there's no live dashboard (rich absent).
@@ -176,6 +176,7 @@ def run(args, classifier):
     match_type = None       # "P2P" / "C-S" while a match is being inspected
     stalled = False         # this inbound packet's gap is in the micro-stall band
     delta_ms = None         # this inbound packet's arrival minus the previous one's
+    latency_ms = None       # this packet: driver stamp -> received by the tool (None without a stamp)
     arr_coord = {}          # unwrapped seq -> (second, slot) it arrived in
     arr_time = {}           # unwrapped seq -> arrival time (to measure time spent in the tool)
     fate_of = {}            # unwrapped seq -> what the buffer did: clean/hold/reorder/fill/held/drop
@@ -335,6 +336,7 @@ def run(args, classifier):
                     flow = (packet.src_addr, packet.dst_addr, packet.src_port, packet.dst_port)
                     inbound = bool(packet.is_inbound)
                     now = arrival(packet)
+                    latency_ms = max(0.0, reached_tool - now) * 1000.0 if getattr(packet, "timestamp", 0) else None
                     if recorder: recorder.add(now + to_wall, packet.raw, flow[2:])   # before we touch it
                     decision = engine.process(payload, inbound, flow, now)
                     if recorder and decision.mode and getattr(packet, "timestamp", 0):

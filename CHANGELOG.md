@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-beta.31 — 2027-01-01
+
+* **New `driver latency` column in the packets pane**: for every packet, the ms from the driver seeing it on
+  the PC to the tool receiving it. Display only.
+* **The tx rows show `tx 0` once your game stops sending**, instead of staying frozen on the last seconds.
+
 ## 0.1.0-beta.30 — 2027-01-01
 
 * **`--record` also saves when the tool got each game packet.** Next to `session.pcap` you get

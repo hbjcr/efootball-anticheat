@@ -1,8 +1,9 @@
 """Live terminal dashboard for the eFootball anti-cheat (rich-based).
 
 Live regions that redraw in place (no scrolling):
-  - Packets       : the raw arrival stream as  seq | delta | decision  (Clean / REORDER / …),
-                    newest arrival on top; delta = ms since the previous packet arrived
+  - Packets       : the raw arrival stream as  seq | delta | driver latency | decision, newest
+                    arrival on top; delta = ms since the previous packet arrived; driver latency =
+                    ms from the driver seeing the packet to the tool receiving it
   - Buffer        : the reorder buffer's live array — next expected seq, then each entry we have
                     (recently sent + currently held) as  seq | second | pkt(slot) | status,
                     with a gap/deadline note, so the reconstruction (and its mistakes) are visible.
@@ -60,7 +61,7 @@ TX_LEGEND = "  ✓ delivered   S suppressed   · not yet"
 class Dashboard:
     def __init__(self, version="", flags="", trace_rows=14, clock_rows=6):
         self.version, self.flags = version, flags
-        self.trace = collections.deque(maxlen=trace_rows)      # (seq, decision, delta_ms)
+        self.trace = collections.deque(maxlen=trace_rows)      # (seq, decision, delta_ms, latency_ms)
         self.alerts = collections.deque(maxlen=8)              # (text, context) recent warnings/events
         self.ctx_window = None                                 # latest rx second + seq, to stamp alerts
         self.ctx_seq = None
@@ -83,10 +84,11 @@ class Dashboard:
         self._stop = threading.Event()
 
     # ---- cheap, lock-guarded state updates (called from the packet loop) ----
-    def add_trace(self, seq, decision, delta_ms=None):
+    def add_trace(self, seq, decision, delta_ms=None, latency_ms=None):
         # delta_ms: arrival time minus the previous packet's (None for the first one)
+        # latency_ms: from the driver stamping the packet to the tool receiving it
         with self._lock:
-            self.trace.append((seq, decision, delta_ms))
+            self.trace.append((seq, decision, delta_ms, latency_ms))
 
     def set_buffer(self, next_seq, rows, note="", stats="", held=0, cap=0):
         # rows: [(seq, second, slot, status, took_ms)], newest/held last (render()
@@ -158,6 +160,10 @@ class Dashboard:
     def set_tx_rate(self, window, tx):                      # final outbound count for a window
         with self._lock:
             self.tx_rate = tx
+            if not tx and self.tx_clocks and self.tx_clocks[-1][0] < window:
+                # Nothing sent that second (e.g. the game was closed): show it, or the old rows
+                # would stay as if we were still sending.
+                self.tx_clocks.append([window, [], 0, None, None])
             self._set(self.tx_clocks, window, tx)
 
     def set_match_type(self, match_type):
@@ -223,12 +229,14 @@ class Dashboard:
             tt = Table(expand=False, show_edge=False, pad_edge=False, box=None, padding=(0, 2))
             tt.add_column("seq", justify="right", no_wrap=True)
             tt.add_column("delta", justify="right", no_wrap=True)
+            tt.add_column("driver latency", justify="right", no_wrap=True)
             tt.add_column("decision", no_wrap=True)
             # Newest arrival first. Reversed, not sorted by seq: sorting would hide packets that
             # arrived out of order, and would pin old rows on top when the game's counter restarts.
-            for seq, decision, delta in reversed(self.trace):
+            for seq, decision, delta, latency in reversed(self.trace):
                 style = "white" if decision.lower().startswith("clean") else "yellow"
-                tt.add_row(str(seq), "-" if delta is None else f"{delta:.2f}ms", Text(decision, style=style))
+                tt.add_row(str(seq), "-" if delta is None else f"{delta:.2f}ms",
+                           "-" if latency is None else f"{latency:.2f}ms", Text(decision, style=style))
 
             # reorder buffer: the live array we are ordering, with each entry's second + slot
             bt = Table(expand=False, show_edge=False, pad_edge=False, box=None, padding=(0, 2))
