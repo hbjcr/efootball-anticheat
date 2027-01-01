@@ -72,6 +72,7 @@ class Dashboard:
         # Two independent per-second tracks: inbound (rx) packet fates and outbound (tx) packet fates.
         self.rx_clocks = collections.deque(maxlen=clock_rows)   # [[window, [fate,...], count]]
         self.tx_clocks = collections.deque(maxlen=clock_rows)
+        self.rx_rate = self.tx_rate = None                     # packets in the last full second
         self.totals = ""
         self.match_type = None                                 # "P2P" / "C-S", None between matches
         self._lock = threading.Lock()
@@ -141,10 +142,12 @@ class Dashboard:
 
     def set_rate(self, window, rx, cln=None, tx=None):      # final inbound count for a window
         with self._lock:
+            self.rx_rate = rx
             self._set(self.rx_clocks, window, rx)
 
     def set_tx_rate(self, window, tx):                      # final outbound count for a window
         with self._lock:
+            self.tx_rate = tx
             self._set(self.tx_clocks, window, tx)
 
     def set_match_type(self, match_type):
@@ -175,13 +178,20 @@ class Dashboard:
                 line.append("·" * dots, style="grey37")      # still filling
                 line.append(" " * (pad - dots))
         got = count if count is not None else len(fates)
-        style = "red" if got < COLLAPSE else ("yellow" if got < NORMAL_FLOOR else "white")
-        line.append(f"  {label} {got:>2}", style=style)
+        line.append(f"  {label} {got:>2}", style=self._rate_style(got))
         if first is not None and last is not None:           # first/last sequence this second covered
             line.append(f"  seq {first}–{last}", style="grey58")
         return line
 
-    def _clock_panel(self, clocks, label, legend, title):
+    @staticmethod
+    def _rate_style(rate):
+        return "red" if rate < COLLAPSE else ("yellow" if rate < NORMAL_FLOOR else "white")
+
+    def _clock_panel(self, clocks, label, legend, rate):
+        # The title shows the last full second's rate; 0 when a stream stops, though no row is added.
+        title = Text(f"{label} clock windows (")
+        title.append("-/s" if rate is None else f"{rate}/s", style="" if rate is None else self._rate_style(rate))
+        title.append(")")
         rows = Group(*[self._clock_row(w, f, c, fst, lst, label) for w, f, c, fst, lst in clocks]) \
             if clocks else Text("(waiting for a match)", style="grey37")
         return Panel(Group(rows, Text(legend, style="grey37")), title=title, title_align="left")
@@ -242,8 +252,8 @@ class Dashboard:
 
             pkt_panel = Panel(tt, title="packets", title_align="left")
             buf_panel = Panel(Group(*buf_body), title="buffer", title_align="left")
-            rx_panel = self._clock_panel(self.rx_clocks, "rx", RX_LEGEND, "rx clock windows (~54/s)")
-            tx_panel = self._clock_panel(self.tx_clocks, "tx", TX_LEGEND, "tx clock windows (~54/s)")
+            rx_panel = self._clock_panel(self.rx_clocks, "rx", RX_LEGEND, self.rx_rate)
+            tx_panel = self._clock_panel(self.tx_clocks, "tx", TX_LEGEND, self.tx_rate)
 
             def _alert_line(entry):
                 text, ctx = entry if isinstance(entry, tuple) else (entry, "")
@@ -288,7 +298,7 @@ class Dashboard:
     # ---- live drawing (a separate process; no-op when not a real terminal) ----
     # The fields a redraw needs. The packet process sends them; the drawing process fills them in.
     _VIEW = ("trace", "alerts", "buffer_next", "buffer_rows", "buffer_note", "buffer_stats", "buffer_held",
-             "buffer_cap", "rx_clocks", "tx_clocks", "totals", "match_type", "version", "flags")
+             "buffer_cap", "rx_clocks", "tx_clocks", "rx_rate", "tx_rate", "totals", "match_type", "version", "flags")
 
     def snapshot(self):
         with self._lock:

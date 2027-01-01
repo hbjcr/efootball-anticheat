@@ -5,7 +5,7 @@ import argparse, logging, logging.handlers, multiprocessing, queue, shutil, sys,
 from dataclasses import dataclass
 from typing import Optional
 
-__version__ = "0.1.0-beta.26"
+__version__ = "0.1.0-beta.27"
 
 SLOT_MS = 1000.0 / 54.0
 SLIP_MS = 40.0
@@ -190,6 +190,7 @@ def build_parser():
     p.add_argument('--log-level', choices=('debug','info','warning','error'), default='info')
     p.add_argument('--queue-num', type=int, default=230)
     p.add_argument('--filter', help='backend-specific packet filter override')
+    p.add_argument('--record', metavar='FILE', help='Also save the traffic to this .pcap file, as it arrived: before anything is blocked, repaired or limited. Records until you stop the tool. Never overwrites: if the file exists, a number is added to the name. Open it with --replay, efootball-monitor replay or Wireshark.')
     p.add_argument('--replay', metavar='FILE', help='Check a .pcap/.pcapng capture instead of live traffic: report what is blocked and what gets past. Needs no driver or administrator rights.')
     p.add_argument('--csv', metavar='FILE', help='With --replay: write every blocked or missed packet to this file.')
     p.add_argument('--local-ip', help='With --replay: IP of the gaming PC, if the capture does not use private addresses.')
@@ -220,6 +221,7 @@ def start(args):
         args.block_types = {item.strip() for item in requested.split(',') if item.strip()}
         unknown = args.block_types - valid_types
         if unknown: raise SystemExit('Unknown anomaly type(s): ' + ', '.join(sorted(unknown)))
+    if args.replay and args.record: raise SystemExit('--record saves live traffic; it cannot be used with --replay')
     if args.replay:
         from replay import run_replay
         return run_replay(args)

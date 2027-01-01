@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-beta.27 — 2027-01-01
+
+* **The rx and tx clock window titles show the actual rate**, e.g. `rx clock windows (46/s)`, updated every
+  second from the last full second, instead of a fixed `~54/s`.
+* **New `--record FILE`: save the session to a `.pcap`**, like `efootball-monitor --record`. It holds the
+  packets as they arrived, before anything is blocked, repaired or limited, and opens in `--replay`, the
+  monitor and Wireshark. An existing file is never overwritten.
+
 ## 0.1.0-beta.26 — 2026-12-31
 
 * **The dashboard now draws in its own process**, so redraws no longer compete with the packet loop. In a

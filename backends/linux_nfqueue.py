@@ -35,6 +35,11 @@ def run(args, classifier):
     q = NetfilterQueue()
     last_rate_limit_log_window = None
 
+    recorder = None
+    if getattr(args, "record", None):
+        from recorder import Recorder
+        recorder = Recorder(args.record)
+
     def handle(packet):
         nonlocal last_rate_limit_log_window
         try:
@@ -46,6 +51,7 @@ def run(args, classifier):
             payload = bytes(udp.payload)
             flow = (ip.src, ip.dst, int(udp.sport), int(udp.dport))
             inbound = not _is_local(ip.src)
+            if recorder: recorder.add(time.time(), raw, flow[2:])
             decision = engine.process(payload, inbound, flow, time.monotonic())
             if decision.rate_limited:
                 budget = engine.outbound_budget()
@@ -82,8 +88,11 @@ def run(args, classifier):
     extras = ""
     if getattr(args, "limit_outbound", False): extras += " · limiter on"
     if args.monitor_only: extras += " · monitor-only (nothing dropped)"
+    if recorder: extras += f" · recording to {recorder.path.name}"
     logging.info("eFootball anti-cheat v%s · Linux NFQUEUE %d · blocking %s%s · watching for matches",
                  __version__, args.queue_num, blocking, extras)
     q.bind(args.queue_num, handle)
     try: q.run()
-    finally: q.unbind()
+    finally:
+        q.unbind()
+        if recorder: recorder.close()

@@ -29,7 +29,7 @@ def cs(seq):
 
 def run(packets, monitor_only=False, block=ALL, max_drop_run=0, limit_outbound=False,
         repair_reorder=False, repair_deadline_ms=50, fill_gaps=False,
-        smooth=False, smooth_depth_ms=37, trace=False, dashboard=False):
+        smooth=False, smooth_depth_ms=37, trace=False, dashboard=False, record=None):
     sent, clock = [], [0.0]
     priorities.clear()
     class Divert:
@@ -48,7 +48,7 @@ def run(packets, monitor_only=False, block=ALL, max_drop_run=0, limit_outbound=F
                                  max_drop_run=max_drop_run, limit_outbound=limit_outbound,
                                  repair_reorder=repair_reorder, repair_deadline_ms=repair_deadline_ms,
                                  fill_gaps=fill_gaps, smooth=smooth, smooth_depth_ms=smooth_depth_ms,
-                                 trace=trace, dashboard=dashboard)
+                                 trace=trace, dashboard=dashboard, record=record)
     with mock.patch.dict(sys.modules, {"pydivert": types.SimpleNamespace(WinDivert=Divert)}), \
          mock.patch("time.perf_counter", lambda: clock[0]):
         windows_windivert.run(args, None)
@@ -202,6 +202,49 @@ class WindowsBackendTests(unittest.TestCase):
             for repair in (True, False):                          # plain status line, no dashboard
                 with self.assertLogs(level="INFO") as logs: run(game, repair_reorder=repair)
                 self.assertTrue(any(f"{label} lim=OFF" in l for l in logs.output), logs.output)
+
+    def test_clock_titles_follow_the_actual_rate(self):
+        import dashboard
+        titles = []
+        class Keep(dashboard.Dashboard):
+            def set_tx_rate(self, *a): super().set_tx_rate(*a); titles.append((self.rx_rate, self.tx_rate))
+        # both at 54/s for 4 s, then inbound at 46/s, then inbound stops while we keep sending
+        pkts = [packet(1 + i / 54, p2p(i)) for i in range(216)]
+        pkts += [packet(5 + i / 46, p2p(216 + i)) for i in range(184)]
+        pkts += [packet(1.005 + i / 54, p2p(i), inbound=False) for i in range(54 * 10)]
+        with mock.patch("dashboard.Dashboard", Keep):
+            run(sorted(pkts, key=lambda p: p.t), dashboard=True)
+        self.assertIn((54, 54), titles)
+        self.assertIn(46, [rx for rx, _ in titles])
+        self.assertEqual(titles[-1][0], 0)           # no stale rate once the stream stops
+
+    def test_recording_holds_everything_as_it_arrived(self):
+        import os, tempfile
+        from replay import analyze, parse_udp, read_capture
+        import socket, struct
+        def raw(p):
+            udp = struct.pack(">HHHH", p.src_port, p.dst_port, 8 + len(p.payload), 0) + p.payload
+            return memoryview(struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(udp), 0, 0, 64, 17, 0,
+                              socket.inet_aton(p.src_addr), socket.inet_aton(p.dst_addr)) + udp)
+        pkts = self.stream(p2p)                      # its last packet is a HOLD, which gets blocked
+        pkts += [packet(p.t + .004, p2p(i), inbound=False) for i, p in enumerate(pkts)]
+        pkts.sort(key=lambda p: p.t)
+        dns = packet(pkts[-1].t + .1, b"dns" + bytes(20)); dns.src_port = 53
+        pkts.append(dns)
+        for p in pkts: p.raw = raw(p)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "session.pcap")
+            for expected in ("session.pcap", "session-2.pcap"):      # never overwrites
+                with mock.patch("time.time", lambda: 1_798_800_000.0):
+                    dropped = run(pkts, record=path)
+                self.assertEqual(len(dropped), 1)
+                got = list(read_capture(os.path.join(folder, expected)))
+                self.assertEqual([bytes(f) for *_, f in got], [bytes(p.raw) for p in pkts[:-1]])
+                for (_, seconds, link, _), p in zip(got, pkts):
+                    self.assertAlmostEqual(seconds - got[0][1], p.t - pkts[0].t, delta=2e-6)
+            # replaying the recording reaches the same decision as the live run
+            flows, rows, _ = analyze(got, ALL, local_ip=LOCAL)   # PEER is a reserved address
+            self.assertEqual(sum(sum(f.blocked.values()) for f in flows.values()), 1)
 
     def test_took_measures_real_time_for_a_passthrough(self):
         # The driver stamped each packet 0.25 ms before the tool finished sending it.

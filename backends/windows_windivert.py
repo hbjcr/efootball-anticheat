@@ -272,6 +272,13 @@ def run(args, classifier):
     if repair: extras += " · repair on (anomalies delivered in order, not dropped)"
     if fill_gaps: extras += " · EXPERIMENTAL fill-gaps on (lost slots get a synthesised stand-in)"
     if smooth: extras += " · EXPERIMENTAL smooth on (catch-up bursts paced out to an even cadence)"
+    recorder = None
+    if getattr(args, "record", None):
+        from recorder import Recorder
+        recorder = Recorder(args.record)
+        extras += f" · recording to {recorder.path.name}"
+        # Packets are stamped by the performance counter; a recording needs the time of day.
+        to_wall = time.time() - time.perf_counter()
     logging.info("eFootball anti-cheat v%s · WinDivert · blocking %s%s · watching for matches",
                  __version__, blocking, extras)
     if repair:
@@ -303,6 +310,7 @@ def run(args, classifier):
                     flow = (packet.src_addr, packet.dst_addr, packet.src_port, packet.dst_port)
                     inbound = bool(packet.is_inbound)
                     now = arrival(packet)
+                    if recorder: recorder.add(now + to_wall, packet.raw, flow[2:])   # before we touch it
                     decision = engine.process(payload, inbound, flow, now)
                     if engine.sessions.match_type != match_type:
                         match_type = engine.sessions.match_type
@@ -343,8 +351,9 @@ def run(args, classifier):
                         if dash:
                             # The dashboard shows the rate on the completed clock row and the totals
                             # footer, live — no scrolling status line or heartbeat.
-                            dash.set_rate(status_window - 1, received)
-                            dash.set_tx_rate(status_window - 1, sent)
+                            if engine.rate.has_completed:
+                                dash.set_rate(status_window - 1, received)
+                                dash.set_tx_rate(status_window - 1, sent)
                             dash.set_totals(totals())
                         elif repair:
                             rep = sum(b.repaired for b in buffers.values())
@@ -556,4 +565,5 @@ def run(args, classifier):
             if _saved_handlers is not None:
                 logging.getLogger().handlers = _saved_handlers   # restore console logging
         logging.info("", extra={"status": True})
+        if recorder: recorder.close()
         logging.info("Session totals — %s", totals())

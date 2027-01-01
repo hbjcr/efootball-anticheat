@@ -50,7 +50,7 @@ A sequence more than 256 behind the newest, or 10 consecutive steps counting up 
 **Live dashboard (`--dashboard`, needs `rich`):** a redrawing full-screen view of what the tool is doing. The header shows the match type, `P2P` or `C-S` (client-server), or `waiting for a match`. Below it:
 - **packets** — the raw inbound arrival stream as `seq | delta | decision` (Clean / Micro-stall / REORDER / HOLD / …), newest arrival on top. `Micro-stall` is a packet no blocking rule flagged that arrived 27.8–250 ms after the previous one; it is delivered normally. `delta` is the time in ms since the previous inbound game packet arrived (~18.52 ms at the normal pace);
 - **buffer** — the reorder buffer's live array: the `next →` expected sequence, a `holding M/64 packets` count of how many are waiting (and the capacity), the recently-delivered tail, and every currently-held packet, each as `seq | second | pkt(slot) | status | took`, in descending order (held packets on top, then delivered, newest to oldest). `status` shows the action taken (`✓ sent` untouched, `H held-late` a late packet delivered in order, `R re-seq` held out of order then corrected, `F filled` synthesised, `⏳ holding` still waiting, `✗ dropped`), and `took` is how long the packet spent in the tool, in ms (driver arrival stamp → just after it is sent on; with `--smooth`, until it is handed to the playout buffer). A gap/deadline note underneath shows where the reconstruction breaks;
-- **rx clock windows** — the last few one-second windows, each inbound packet shown as its fate (`✓` delivered, `R` re-sequenced, `H` held/late, `F` filled, `✗` dropped), with the per-second `rx` count. The nominal rate is ~54/s but real traffic jitters 53–55 (a packet near the one-second boundary lands in the next bucket), so a completed second shows exactly the packets it had — no padding dot that would look like a loss — and the count reads white in the normal band, yellow on a mild dip (<50), red on a real collapse (<40). Only the still-filling current window shows `·` for slots not yet arrived. Each row also shows the first–last sequence number that second covered (`seq 34580–34632`), so you can read the span per second and spot a gap between consecutive windows;
+- **rx clock windows** — the last few one-second windows, each inbound packet shown as its fate (`✓` delivered, `R` re-sequenced, `H` held/late, `F` filled, `✗` dropped), with the per-second `rx` count. The title shows the actual rate over the last full second, e.g. `(46/s)`. The nominal rate is ~54/s but real traffic jitters 53–55 (a packet near the one-second boundary lands in the next bucket), so a completed second shows exactly the packets it had — no padding dot that would look like a loss — and the count reads white in the normal band, yellow on a mild dip (<50), red on a real collapse (<40). Only the still-filling current window shows `·` for slots not yet arrived. Each row also shows the first–last sequence number that second covered (`seq 34580–34632`), so you can read the span per second and spot a gap between consecutive windows;
 - **tx clock windows** — the same for the outbound stream to the opponent: each cell a sent packet (`✓` delivered, `S` suppressed — a packet the `--limit-outbound` limiter actively trimmed; `·` = no packet in that slot, from ordinary ±1 per-second jitter or a slot your client simply didn't produce), with the per-second `tx` count and the first–last outbound seq for that second. A genuine outbound collapse shows as the count turning red, not as per-slot `S`;
 - **alerts** (spike / cheat-signature / anomaly notices), each stamped with the second and sequence it fired at (`[sec 35 · seq 34655]`) so you can place it in time, and a totals footer.
 
@@ -74,6 +74,7 @@ Run commands from the **root of this repository**, where `anticheat.py` and the 
 - `backends/linux_nfqueue.py` — Linux Netfilter NFQUEUE interception
 - `engine.py` — per-packet decision, shared by live blocking and `--replay`
 - `replay.py` — capture reader, audit and report for `--replay`
+- `recorder.py` — writes the `--record` file
 - `tests/` — tests
 
 If Python says `ModuleNotFoundError: No module named 'backends'`, you are likely running the script from the old `efootball-monitor` checkout or copied only the main script. Clone/open this repository instead; do not copy this file into the Rust monitor folder.
@@ -216,6 +217,18 @@ The Linux backend is intended to run on Linux, but **ASUSwrt-Merlin compatibilit
 
 Do not assume Ubuntu package commands work on Asuswrt-Merlin. Do not add queue rules until the backend starts successfully and you have confirmed the exact game host, interfaces, and UDP ports. Router firewall rules may be recreated on reboot; this README does not install persistent rules or provide a firmware-specific startup script.
 
+## Record a session (`--record`)
+
+Add `--record FILE` to any live run to save the traffic to a `.pcap`:
+
+```powershell
+.\.venv\Scripts\python.exe anticheat.py --backend windows --repair --dashboard --record session.pcap
+```
+
+It records from the moment the tool starts until you stop it with Ctrl+C, so one file can hold several matches. The packets are saved as they arrived, before the tool blocks, repairs or limits anything, so the file shows what the connection did, not what the game received. It's the same UDP traffic `efootball-monitor --record` saves (everything except DNS, NTP and similar), so other programs' UDP is included.
+
+An existing file is never overwritten: the next recording becomes `session-2.pcap`. Open recordings with `--replay` below, `efootball-monitor replay` or Wireshark. They contain your and your opponents' IP addresses: run `efootball-monitor anonymize` before sharing one.
+
 ## Check a capture (`--replay`)
 
 Runs a recorded match through the same decision code as the live blocker and reports what gets blocked. It works on any OS, with no driver and no administrator rights:
@@ -224,7 +237,7 @@ Runs a recorded match through the same decision code as the live blocker and rep
 .\.venv\Scripts\python.exe anticheat.py --replay session.pcap --csv results.csv
 ```
 
-It reads `.pcap` and `.pcapng` from `efootball-monitor --record`, Wireshark or tcpdump. The capture needs both directions and, for client-server matches, the start of the match.
+It reads `.pcap` and `.pcapng` from `--record`, `efootball-monitor --record`, Wireshark or tcpdump. The capture needs both directions and, for client-server matches, the start of the match.
 
 A separate audit then applies efootball-monitor's own per-packet rules (SLIP, HOLD, duplicate, reorder) and lists every anomaly that got past the blocker, with the reason. The last line is the result, and the exit code is 0 if nothing got past, 1 if something did and 2 if no match was found. Blocked packets are counted once, under their most specific type; `of which SLIP` says how many were also SLIPs. `--csv` lists each packet with its number in the capture, so you can find it in Wireshark. `--block-anomalies` and `--max-drop-run` apply as in live use. Add `--local-ip` if the gaming PC has a public or VPN address in the capture.
 
@@ -239,6 +252,7 @@ python anticheat.py --help
 --limit-outbound            Limit outbound game packets to the clean inbound budget (disabled by default)
 --block-anomalies all|none|TYPES  Select anomaly classes to drop (default all; TYPES is comma-separated)
 --max-drop-run N            Cap on new-data packets dropped in a row (default 0 = no limit)
+--record FILE               Also save the live traffic to a .pcap file
 --replay FILE               Check a .pcap/.pcapng capture instead of live traffic
 --csv FILE                  With --replay: write every blocked or missed packet
 --local-ip IP               With --replay: gaming PC address, if not a private one

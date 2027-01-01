@@ -1,8 +1,9 @@
 """Real WinDivert driver. Needs Windows, Administrator and pydivert; runs in CI."""
-import os, socket, struct, sys, threading, time, types, unittest
+import os, socket, struct, sys, tempfile, threading, time, types, unittest
 from unittest import mock
 
 from backends import windows_windivert
+from replay import parse_udp, read_capture
 
 @unittest.skipUnless(sys.platform == "win32" and os.environ.get("ANTICHEAT_DRIVER_TEST"),
                      "set ANTICHEAT_DRIVER_TEST=1 on Windows, as Administrator")
@@ -33,8 +34,11 @@ class WinDivertDriverTests(unittest.TestCase):
             return record
         windows_windivert._arrival_clock = clock
         self.addCleanup(setattr, windows_windivert, "_arrival_clock", real_clock)
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)   # the blocker keeps it open
+        self.addCleanup(folder.cleanup)
+        recording = os.path.join(folder.name, "session.pcap")
         args = types.SimpleNamespace(filter=f"udp and udp.DstPort == {port}", block_types={"HOLD"},
-                                     monitor_only=False, max_drop_run=0)
+                                     monitor_only=False, max_drop_run=0, record=recording)
         with self.assertLogs(level="INFO"):
             self.start_blocker(args)
             sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -42,6 +46,10 @@ class WinDivertDriverTests(unittest.TestCase):
             got = [receiver.recv(100)[3] for _ in range(50)]
         self.assertEqual(got, list(range(50)))
         self.assertEqual(len(stamps), 50, "packets did not go through the blocker")
+        time.sleep(1.5)                              # the recorder writes twice a second
+        saved = list(read_capture(recording))
+        self.assertEqual([parse_udp(link, frame)[4][3] for _, _, link, frame in saved], list(range(50)))
+        self.assertLess(abs(saved[-1][1] - time.time()), 10, "recording does not carry the time of day")
         for arrived, handled, stamp in stamps:
             self.assertGreater(stamp, 0)
             self.assertLess(abs(handled - arrived), 5, "driver timestamp is not on the expected clock")
